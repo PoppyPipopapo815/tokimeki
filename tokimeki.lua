@@ -35,6 +35,7 @@ local S = {
     Fly = false,
     VoidSafe = false,    -- don't die when you fall off the map
     Shaders = false,
+    SkyMove = true,      -- clouds float by, stars twinkle, petals fall
     RespawnHere = false, -- after a death: checkpoint if you saved one, else the game's spawn
 }
 
@@ -87,7 +88,8 @@ local function WriteJSON(name, data)
 end
 
 -- Roblox caches custom images by file name for the whole session, so each image
--- is loaded through a copy whose name includes its size: a changed image gets a new name.
+-- is loaded through a copy whose name includes a version: raise Cx.art when an image changes.
+Cx.art = "a1"
 Cx.repo = "https://raw.githubusercontent.com/PoppyPipopapo815/tokimeki/main/assets/"
 local function Asset(name)
     if not (getcustomasset and isfile and readfile) then return "" end
@@ -100,11 +102,12 @@ local function Asset(name)
             if type(png) == "string" and png:sub(2, 4) == "PNG" then writefile(path, png) end
         end
         if not isfile(path) then return "" end
-        local data = readfile(path)
         if writefile then
-            if makefolder and isfolder and not isfolder(DIR .. "/cache") then makefolder(DIR .. "/cache") end
-            local stamped = DIR .. "/cache/" .. #data .. "_" .. name
-            if not isfile(stamped) then writefile(stamped, data) end
+            local stamped = DIR .. "/cache/" .. Cx.art .. "_" .. name
+            if not isfile(stamped) then
+                if makefolder and isfolder and not isfolder(DIR .. "/cache") then makefolder(DIR .. "/cache") end
+                writefile(stamped, readfile(path))
+            end
             return getcustomasset(stamped)
         end
         return getcustomasset(path)
@@ -127,6 +130,8 @@ local A = {
     dots = Asset("dots.png"),
     sakura = "", -- TokiMeki: no sakura
     petal = "",
+    wheel = Asset("wheel.png"), -- color wheel of the grading panel
+    reset = Asset("reset.png"),
     gear = Asset("info.png"), -- info "i" button (hidden)
     emblem = Asset("emblem.png"), -- TokiMeki emblem
     heart = Asset("heart.png"), -- hearts for the intro and outro
@@ -197,6 +202,23 @@ do
             for k, c in pairs(Cx.Palette(theme)) do C[k] = c end
         end
     end
+    -- the logo and the hearts are pictures, so every color has its own set (emblem_purple.png, ...).
+    -- Gives back which picture became which, so an open window can swap them.
+    function Cx.ThemeArt(name)
+        local new, map = {}, {}
+        for key, file in pairs({ emblem = "emblem", heartHot = "heart_hot", heartPink = "heart_pink" }) do
+            new[key] = Asset(file .. (name == "pink" and "" or "_" .. name) .. ".png")
+        end
+        if Cx.theme ~= name then return map end -- another color was picked while these were loading
+        for key, url in pairs(new) do
+            if url ~= "" and A[key] ~= "" and url ~= A[key] then
+                map[A[key]] = url
+                A[key] = url
+            end
+        end
+        return map
+    end
+    if Cx.theme ~= "pink" then Cx.ThemeArt(Cx.theme) end
 end
 
 local function MakeFont(family, weight)
@@ -299,8 +321,9 @@ local TileChips = setmetatable({}, { __mode = "k" })
 local function TileColor(b, bg, fg)
     local t = TileChips[b]
     if not t then return end
+    if bg == C.White then bg = C.Blush end -- white buttons vanished on the white page
     t.base = bg
-    t.hover = (bg == C.Hot) and C.Cherry or ((bg == C.White) and C.Blush or bg)
+    t.hover = (bg == C.Hot) and C.Cherry or C.Ink3
     Paint(t.chip, bg, true)
     if fg then b.TextColor3 = fg end
 end
@@ -317,7 +340,10 @@ local function Tile(parent, text, width, primary)
     })
     b.FontFace = F.Display
     b.TextTransparency = 1 -- the real label sits above the chip image
-    local chip = Shape(b, primary and C.Hot or C.White, { ZIndex = b.ZIndex })
+    local edge = Shape(b, C.Ink, { ZIndex = b.ZIndex }) -- the black outline
+    local chip = Shape(b, primary and C.Hot or C.Blush, {
+        Size = UDim2.new(1, -6, 1, -4), Position = UDim2.fromOffset(3, 2), ZIndex = b.ZIndex,
+    })
     local label = Label({
         Text = b.Text,
         TextColor3 = b.TextColor3,
@@ -330,11 +356,12 @@ local function Tile(parent, text, width, primary)
     b:GetPropertyChangedSignal("Text"):Connect(function() label.Text = b.Text end)
     b:GetPropertyChangedSignal("TextColor3"):Connect(function() label.TextColor3 = b.TextColor3 end)
     b:GetPropertyChangedSignal("ZIndex"):Connect(function()
+        edge.ZIndex = b.ZIndex
         chip.ZIndex = b.ZIndex
         label.ZIndex = b.ZIndex + 1
     end)
-    local t = { chip = chip, base = primary and C.Hot or C.White }
-    t.hover = primary and C.Cherry or C.Blush
+    local t = { chip = chip, base = primary and C.Hot or C.Blush }
+    t.hover = primary and C.Cherry or C.Ink3
     TileChips[b] = t
     b.MouseEnter:Connect(function() Paint(chip, t.hover, true) end)
     b.MouseLeave:Connect(function() Paint(chip, t.base, true) end)
@@ -452,7 +479,9 @@ New("TextButton", {
 RunService:BindToRenderStep("TokiMekiMouse", Enum.RenderPriority.Camera.Value + 1, function()
     -- only the shift-lock / first-person lock (LockCenter); right-click camera turning
     -- uses LockCurrentPosition and is left alone
-    if Holder.Visible and Holder.Parent and UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then
+    -- zoomed all the way in, holding right click turns the camera and needs the lock too
+    if Holder.Visible and Holder.Parent and UIS.MouseBehavior == Enum.MouseBehavior.LockCenter
+        and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
         UIS.MouseBehavior = Enum.MouseBehavior.Default
     end
 end)
@@ -665,6 +694,7 @@ local Notice = Label({
 
 local noticeToken = 0
 local function Notify(msg)
+    if os.clock() < (Cx.quietUntil or 0) then return end
     noticeToken += 1
     local my = noticeToken
     Notice.Text = string.upper(msg)
@@ -708,7 +738,7 @@ local TabRow = New("Frame", {
 }, {
     New("UIListLayout", {
         FillDirection = Enum.FillDirection.Vertical,
-        Padding = UDim.new(0, 6),
+        Padding = UDim.new(0, 5),
         SortOrder = Enum.SortOrder.LayoutOrder,
         HorizontalAlignment = Enum.HorizontalAlignment.Center,
     }),
@@ -821,6 +851,15 @@ local Reopen = New("ImageButton", {
     ZIndex = 40,
     Parent = GUI,
 }, { Round(32), New("UIScale", { Name = "Pop" }) })
+
+-- opening: the window slides up a little. It used to grow from small to full size,
+-- which made Roblox redraw every letter in it at a new size on every frame.
+function Cx.SlideIn()
+    Cx.mainHome = Cx.mainHome or Main.Position
+    if Cx.slide then Cx.slide:Cancel() end
+    Main.Position = Cx.mainHome + UDim2.fromOffset(0, 22)
+    Cx.slide = Tween(Main, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = Cx.mainHome })
+end
 
 local function SetWindowVisible(v)
     Holder.Visible = v
@@ -988,12 +1027,9 @@ end
 -- minimize: the window shrinks away and the Poppy icon pops up in its place
 MinBtn.MouseButton1Click:Connect(function()
     if not Holder.Visible then return end
-    local s = FitScale.Scale
-    Tween(FitScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = s * 0.6 })
-    task.wait(0.18)
     SetWindowVisible(false)
-    FitScale.Scale = s
-end)env.CherryLoader_Fold = ToggleFold
+end)
+env.CherryLoader_Fold = ToggleFold
 
 ------------------------------------------------------------
 -- Tabs + pages
@@ -1084,7 +1120,7 @@ local function AddTab(name, order)
         Text = "",
         AutoButtonColor = false,
         BackgroundTransparency = 1,
-        Size = UDim2.fromOffset(SIDE - 6, 33),
+        Size = UDim2.fromOffset(SIDE - 6, 30),
         LayoutOrder = order,
         Parent = TabRow,
     })
@@ -1192,6 +1228,20 @@ local function RowText(row, name, desc, right)
     return n, d
 end
 
+-- Every switch and number you set is kept in settings.json and put back the next time you run this.
+-- Not kept on purpose: fly, free cam and the hit log. (Anti-afk, extra protection, shaders, colors
+-- and animations have files of their own.)
+Cx.KEEP = { "Shield", "AntiFling", "TpTool", "FpsSaver" }
+Cx.onToggle = {}
+Cx.numberRows = {}
+Cx.numbers = {}
+function Cx.SaveSettings()
+    if not Cx.restored then return end -- never write over the file before it has been read
+    local out = { switches = {}, numbers = Cx.numbers }
+    for _, k in ipairs(Cx.KEEP) do out.switches[k] = S[k] == true end
+    WriteJSON("settings.json", out)
+end
+
 local ToggleRender = {}
 local function ToggleRow(page, name, desc, key, onToggle)
     local row = New("TextButton", {
@@ -1235,11 +1285,13 @@ local function ToggleRow(page, name, desc, key, onToggle)
         tagText.TextColor3 = on and C.Hot or C.Ink
     end
     ToggleRender[key] = Render
+    Cx.onToggle[key] = onToggle
 
     row.MouseButton1Click:Connect(function()
         S[key] = not S[key]
         -- a short on/off note for every switch; a switch with its own message replaces it
         Notify(name .. (S[key] and " on" or " off"))
+        Cx.SaveSettings() -- first, so it's kept even if something below fails
         if onToggle then onToggle(S[key]) end
         Render(true)
     end)
@@ -1257,6 +1309,29 @@ local function SetToggle(key, value)
     if S[key] == value then return end
     S[key] = value
     if ToggleRender[key] then ToggleRender[key](true) end
+end
+
+-- puts back what you had, the same way as if you had clicked it
+function Cx.RestoreSettings()
+    local saved = ReadJSON("settings.json", nil)
+    Cx.restored = true
+    if type(saved) ~= "table" then return end
+    Cx.quietUntil = os.clock() + 2 -- no pile of notices at the start
+    local switches = type(saved.switches) == "table" and saved.switches or {}
+    for _, k in ipairs(Cx.KEEP) do
+        if type(switches[k]) == "boolean" and switches[k] ~= (S[k] == true) then
+            SetToggle(k, switches[k])
+            if Cx.onToggle[k] then task.spawn(Cx.onToggle[k], switches[k]) end
+        end
+    end
+    for name, n in pairs(type(saved.numbers) == "table" and saved.numbers or {}) do
+        local row = Cx.numberRows[name]
+        if row and type(n) == "number" then
+            Cx.numbers[name] = n
+            row.box.Text = string.format("%g", n)
+            task.spawn(row.fn, n)
+        end
+    end
 end
 
 local function ButtonRow(page, name, desc, buttonText, fn)
@@ -1311,8 +1386,12 @@ function Cx.NumberRow(page, name, desc, placeholder, fn)
     })
     box.FontFace = F.Bold
     local function Submit()
-        fn(tonumber((box.Text:gsub("[^%d%.]", ""))))
+        local n = tonumber((box.Text:gsub("[^%d%.]", "")))
+        Cx.numbers[name] = n
+        Cx.SaveSettings()
+        fn(n)
     end
+    Cx.numberRows[name] = { box = box, fn = fn }
     local b = Tile(row, "SET", 84, true)
     b.AnchorPoint = Vector2.new(1, 0.5)
     b.Position = UDim2.new(1, -24, 0.5, 0)
@@ -1610,6 +1689,35 @@ local function IsAttacker(part)
     return NameIsThreat(part)
 end
 
+-- did YOU grab them (with your own item), or did they grab you? Decided when a joint is
+-- first seen and remembered, so your own grabs are never undone.
+Cx.jointMine = setmetatable({}, { __mode = "k" })
+function Cx.IsMyGrab(j, char, mySide, other)
+    local known = Cx.jointMine[j]
+    if known ~= nil then return known end
+    local mine = false
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool then
+        if j:IsDescendantOf(tool) or (mySide and mySide:IsDescendantOf(tool)) then
+            mine = true
+        elseif os.clock() - (Cx.clickedAt or -99) < 1.5 then -- you just used your item on someone without one
+            local plr = Cx.OwnerOf(other)
+            mine = plr ~= nil and plr.Character:FindFirstChildOfClass("Tool") == nil
+        end
+    end
+    Cx.jointMine[j] = mine
+    return mine
+end
+-- the other player whose body or held item this part belongs to
+function Cx.OwnerOf(part)
+    local node = part
+    while node and node ~= workspace do
+        local plr = node:IsA("Model") and Players:GetPlayerFromCharacter(node)
+        if plr and plr ~= Player then return plr end
+        node = node.Parent
+    end
+end
+
 -- onlyAttackers = true: leave chairs and the map alone (used by the shield every few frames)
 local function BreakForeignJoints(onlyAttackers)
     local char = Player.Character
@@ -1625,7 +1733,8 @@ local function BreakForeignJoints(onlyAttackers)
                         local other = (a and not a:IsDescendantOf(char)) and a
                             or ((b and not b:IsDescendantOf(char)) and b) or nil
                         if other and (not onlyAttackers or IsAttacker(other))
-                            and not IsFurniture(other) then
+                            and not IsFurniture(other)
+                            and not (onlyAttackers and Cx.IsMyGrab(j, char, other == a and b or a, other)) then
                             if pcall(function() j:Destroy() end) then n += 1 end
                         end
                     end
@@ -2202,6 +2311,27 @@ function Cx.ApplyMove(hum)
     end
 end
 
+-- every time the script itself moves you, it writes down why (moves.json, the last 40)
+function Cx.Why(why, root, hum)
+    local now = os.clock()
+    if why == Cx.whyLast and now - (Cx.whyAt or -99) < 1 then Cx.whyAt = now return end
+    Cx.whyLast, Cx.whyAt = why, now
+    Cx.moves = Cx.moves or {}
+    local seat, tool = hum and hum.SeatPart, root.Parent and root.Parent:FindFirstChildOfClass("Tool")
+    table.insert(Cx.moves, {
+        at = os.date("%m-%d %H:%M:%S"), why = why, game = game.PlaceId, speed = math.floor(root.AssemblyLinearVelocity.Magnitude),
+        seat = seat and seat.Name, tool = tool and tool.Name, y = math.floor(root.Position.Y),
+        left = Cx.ownUntil and math.floor((Cx.ownUntil - now) * 10) / 10,
+    })
+    if #Cx.moves > 40 then table.remove(Cx.moves, 1) end
+    if Cx.whySaving then return end
+    Cx.whySaving = true
+    task.delay(2, function()
+        Cx.whySaving = false
+        WriteJSON("moves.json", Cx.moves)
+    end)
+end
+
 -- part of the shield: the void can't delete you
 function Cx.SetVoidSafe(on)
     pcall(function()
@@ -2259,13 +2389,16 @@ Bind(RunService.Heartbeat, Cx.Timed(function()
     end
     local floor = (Cx.defaultFallY == Cx.defaultFallY and Cx.defaultFallY) or -500
     if root.Position.Y < floor + 25 then
+        Cx.Why("fell below the map", root, hum)
         root.AssemblyLinearVelocity = Vector3.zero
         root.CFrame = lastSafeCFrame or CFrame.new(0, 50, 0)
     end
     -- water: games like this one kill you from the server when you land in it, and
     -- that can't be blocked, so the shield pulls you out the moment you touch it
     local st = hum:GetState()
-    if (st == Enum.HumanoidStateType.Swimming or hum.FloorMaterial == Enum.Material.Water) and lastSafeCFrame then
+    if (st == Enum.HumanoidStateType.Swimming or hum.FloorMaterial == Enum.Material.Water) and lastSafeCFrame
+        and not Cx.IsSitting(char, root, hum) and not Cx.Carried(char, root) then
+        Cx.Why("water", root, hum)
         root.AssemblyLinearVelocity = Vector3.zero
         root.CFrame = lastSafeCFrame + Vector3.new(0, 2, 0)
         if tick() - (Cx.waterNote or 0) > 3 then
@@ -2626,8 +2759,10 @@ local function SetupCharacter(char)
             local untilT = tick() + 3
             while tick() < untilT and root.Parent and char.Parent do
                 task.wait(0.05)
+                if hum.Sit or hum.SeatPart or Cx.Carried(char, root) then break end -- you took a seat: that may move you
                 local now = root.Position
                 if (now - last).Magnitude > 25 and (now - target.Position).Magnitude > 25 then
+                    Cx.Why("just respawned", root, hum)
                     root.CFrame = target
                     root.AssemblyLinearVelocity = Vector3.zero
                     now = root.Position
@@ -2664,16 +2799,47 @@ end)
 Bind(Player.CharacterAdded, SetupCharacter)
 if Player.Character then task.spawn(SetupCharacter, Player.Character) end
 
--- anti-afk: Roblox fires Idled before the 20-minute kick; a fake click resets it
-pcall(function()
-    local VirtualUser = game:GetService("VirtualUser")
-    Bind(Player.Idled, function()
-        if S.AntiAfk then
+-- anti-afk, two layers:
+--  1. Roblox's own 20-minute kick: answered the moment Roblox says you're idle
+--  2. games with their own AFK check: after 4 minutes without any input from you, a
+--     tap and a small hop, again every 4 minutes, until you touch something.
+--     No hop while you sit, ride, fly, use free cam or dance.
+do
+    local lastInput, lastNudge = os.clock(), 0
+    local tapping = false
+    local function Tap()
+        tapping = true
+        pcall(function()
+            local VirtualUser = game:GetService("VirtualUser")
             VirtualUser:CaptureController()
             VirtualUser:ClickButton2(Vector2.new())
+        end)
+        task.delay(0.3, function() tapping = false end) -- our own tap doesn't count as you
+    end
+    local function Active()
+        if not tapping then lastInput = os.clock() end
+    end
+    Bind(UIS.InputBegan, Active)
+    Bind(UIS.InputChanged, Active)
+    Bind(Player.Idled, function()
+        if S.AntiAfk then Tap() end
+    end)
+    task.spawn(function()
+        while Alive do
+            task.wait(10)
+            local now = os.clock()
+            if S.AntiAfk and now - lastInput > 240 and now - lastNudge > 240 then
+                lastNudge = now
+                Tap()
+                local char, root, hum = GetParts()
+                if char and not (riding or Cx.flying or S.Freecam or Cx.emoteTrack or resetting)
+                    and not (Cx.IsSitting and Cx.IsSitting(char, root, hum)) then
+                    hum.Jump = true
+                end
+            end
         end
     end)
-end)
+end
 
 -- hit log: also print what the game's server tells your client (fish / bomb events)
 local spyOn = false
@@ -2861,7 +3027,14 @@ end)
 ToggleRow(PlayerPage, "anti-fling", "no one can push or spin you", "AntiFling", function(on)
     if not on then RestoreCollisions() end
 end)
-ToggleRow(PlayerPage, "anti-afk", "never kicked for idling", "AntiAfk")
+ToggleRow(PlayerPage, "anti-afk", "small hop every 4 min when away", "AntiAfk", function(on)
+    WriteJSON("antiafk.json", { on = on })
+    Notify(on and "anti-afk on" or "anti-afk off")
+end)
+do -- comes back on by itself if you left it on
+    local saved = ReadJSON("antiafk.json", nil)
+    if type(saved) == "table" and saved.on == true then SetToggle("AntiAfk", true) end
+end
 ButtonRow(PlayerPage, "unstick", "frees you when you're stuck", "FREE ME", function()
     local char, root, hum = GetParts()
     if not char then return end
@@ -2889,6 +3062,374 @@ ButtonRow(PlayerPage, "unstick", "frees you when you're stuck", "FREE ME", funct
     lastSafeCFrame = root.CFrame
     Notify(n > 0 and ("freed from " .. n .. " weld(s)") or "popped you free")
 end)
+
+-- EXTRA PROTECTION: four switches, each works on its own and is remembered
+Section(PlayerPage, "extra protection")
+do
+    local KEYS = { "AntiTp", "AntiTrap", "AntiSpam", "AutoRejoin" }
+    local function Save()
+        local out = {}
+        for _, k in ipairs(KEYS) do out[k] = S[k] == true end
+        WriteJSON("protect.json", out)
+    end
+
+    -- anti-spam: caps loud sounds and hides huge signs, heavy or giant particles, blinding lights,
+    -- giant beams, trails, fire and smoke that other players carry. What was changed is remembered, so switching it off undoes it.
+    local tamed = setmetatable({}, { __mode = "k" }) -- [object] = { property, old value }
+    local function Tame(o, prop, value)
+        if not tamed[o] then tamed[o] = { prop, o[prop] } end
+        o[prop] = value
+    end
+    local function Untame()
+        for o, was in pairs(tamed) do pcall(function() o[was[1]] = was[2] end) end
+        table.clear(tamed)
+    end
+    local function IsNameTag(gui, plr)
+        for _, d in ipairs(gui:GetDescendants()) do
+            if d:IsA("TextLabel") then
+                local text = d.Text:lower()
+                if text:find(plr.Name:lower(), 1, true) or text:find(plr.DisplayName:lower(), 1, true) then return true end
+            end
+        end
+        return false
+    end
+    local function Apart(o) -- how wide a trail is
+        local a, b = o.Attachment0, o.Attachment1
+        return a and b and (a.WorldPosition - b.WorldPosition).Magnitude or 0
+    end
+    local function Quiet(char, plr)
+        for _, o in ipairs(char:GetDescendants()) do
+            if o:IsA("Sound") then
+                if o.Volume > 1 then Tame(o, "Volume", 0.4) end
+            elseif o:IsA("ParticleEmitter") then
+                local big = 0
+                for _, k in ipairs(o.Size.Keypoints) do big = math.max(big, k.Value) end
+                if o.Enabled and (o.Rate > 150 or big > 15) then Tame(o, "Enabled", false) end
+            elseif o:IsA("Light") then
+                if o.Enabled and (o.Brightness > 6 or o.Range > 40) then Tame(o, "Enabled", false) end
+            elseif o:IsA("Beam") then
+                if o.Enabled and math.max(o.Width0, o.Width1) > 12 then Tame(o, "Enabled", false) end
+            elseif o:IsA("Trail") then
+                if o.Enabled and Apart(o) > 12 then Tame(o, "Enabled", false) end
+            elseif o:IsA("Fire") or o:IsA("Smoke") then
+                if o.Enabled and o.Size > 15 then Tame(o, "Enabled", false) end
+            elseif o:IsA("BillboardGui") then
+                local s = o.Size
+                if o.Enabled and (s.X.Offset > 500 or s.Y.Offset > 400 or s.X.Scale > 14 or s.Y.Scale > 14)
+                    and not IsNameTag(o, plr) then
+                    Tame(o, "Enabled", false)
+                end
+            end
+        end
+    end
+
+    ToggleRow(PlayerPage, "anti-teleport", "others can't take or move you", "AntiTp", function(on)
+        if not on then Cx.tpHeld, Cx.tpFrom, Cx.freeSpot, Cx.holdOk = nil, nil, nil, nil end
+        Save()
+    end)
+    ToggleRow(PlayerPage, "anti-trap", "frees you if someone grabs you", "AntiTrap", Save)
+    ToggleRow(PlayerPage, "anti-spam", "softer sounds, no big effects", "AntiSpam", function(on)
+        if not on then Untame() end
+        Save()
+    end)
+    ToggleRow(PlayerPage, "auto rejoin", "comes back after a disconnect", "AutoRejoin", Save)
+    Cx.Untame = Untame
+
+    local saved = ReadJSON("protect.json", nil)
+    if type(saved) == "table" then
+        for _, k in ipairs(KEYS) do
+            if saved[k] == true then SetToggle(k, true) end
+        end
+    end
+
+    -- anti-trap: a seat that belongs to someone's tool or body, or their body / tool
+    -- welded to you. Chairs on the map are left alone.
+    local freedAt = -99
+    local function FreeMe(hum)
+        local seat = hum.SeatPart
+        local item = seat and seat:FindFirstAncestorOfClass("Tool")
+        local trapped = item ~= nil and not item:IsDescendantOf(Player.Character) -- your own item is fine
+        if seat and not trapped then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= Player and plr.Character and seat:IsDescendantOf(plr.Character) then trapped = true break end
+            end
+        end
+        if trapped then
+            hum.Sit = false
+            hum.Jump = true
+        end
+        if (BreakForeignJoints(true) > 0 or trapped) and os.clock() - freedAt > 4 then
+            freedAt = os.clock()
+            Notify("broke out")
+        end
+    end
+
+    task.spawn(function()
+        local turn, warned = 0, false
+        while Alive do
+            task.wait(0.2)
+            local ok, err = pcall(function()
+                local _, root, hum = GetParts()
+                if root and S.AntiTp then Cx.WatchOthers(root) end
+                if root and S.AntiTrap and not riding then FreeMe(hum) end
+                if S.AntiSpam then -- one player per step, so it never costs a frame
+                    local all = Players:GetPlayers()
+                    turn = turn % #all + 1
+                    local plr = all[turn]
+                    if plr and plr ~= Player and plr.Character then Quiet(plr.Character, plr) end
+                end
+            end)
+            if not ok and not warned then
+                warned = true
+                warn("[TokiMeki] extra protection: " .. tostring(err))
+            end
+        end
+    end)
+
+    -- auto rejoin: only when the connection dropped or you idled out. If the game or a
+    -- moderator kicked you, it stays out.
+    local rejoining = false
+    pcall(function()
+        local GuiService = game:GetService("GuiService")
+        local STAY_OUT = { "kick", "duplicate", "moder", "ban", "block", "security", "evict",
+            "illegal", "cheat", "auth", "hash", "protocol" }
+        Bind(GuiService.ErrorMessageChanged, function()
+            if not S.AutoRejoin or rejoining then return end
+            local ok, code = pcall(function() return GuiService:GetErrorCode().Name:lower() end)
+            if not ok or code:sub(1, 10) ~= "disconnect" then return end
+            for _, w in ipairs(STAY_OUT) do
+                if code:find(w, 1, true) then return end
+            end
+            rejoining = true
+            task.spawn(function()
+                for _ = 1, 20 do -- the internet may be down for a while: keep trying for ~10 minutes
+                    task.wait(5)
+                    if not (Alive and S.AutoRejoin) then break end
+                    pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, Player) end)
+                    task.wait(25)
+                end
+                rejoining = false
+            end)
+        end)
+    end)
+end
+
+-- anti-teleport, checked every frame before your last safe spot is updated. Our own
+-- teleports always set that spot first, so they are never undone. The game's own
+-- teleports are allowed too:
+--  * you just used something: a prompt, a clickable, a game button, a chat command
+--  * you were standing at a portal, door, elevator or teleport pad
+--  * you land on a spawn point
+--  * other players are moved at the same time (a round starting or ending)
+Cx.tpOkUntil = 0
+function Cx.UsedSomething() Cx.tpOkUntil = os.clock() + 4 end
+pcall(function()
+    Bind(game:GetService("ProximityPromptService").PromptTriggered, function(_, who)
+        if who == nil or who == Player then Cx.UsedSomething() end
+    end)
+end)
+Bind(UIS.InputBegan, function(input, processed)
+    local it = input.UserInputType
+    if it == Enum.UserInputType.MouseButton1 or it == Enum.UserInputType.Touch then
+        Cx.clickedAt = os.clock()
+        local target
+        pcall(function() target = Player:GetMouse().Target end)
+        Cx.grabLoose = target and not target.Anchored and not Cx.OwnerOf(target) and target or nil
+    end
+    if not S.AntiTp then return end
+    if it == Enum.UserInputType.MouseButton1 or it == Enum.UserInputType.Touch then
+        if processed then Cx.UsedSomething() return end
+        pcall(function() -- a clickable part or model
+            local node = Player:GetMouse().Target
+            for _ = 1, 4 do
+                if not node or node == workspace then return end
+                if node:FindFirstChildOfClass("ClickDetector") then Cx.UsedSomething() return end
+                node = node.Parent
+            end
+        end)
+    elseif processed and input.KeyCode == Enum.KeyCode.Return then
+        Cx.UsedSomething()
+    end
+end)
+
+Cx.PortalWords = { "portal", "portals", "teleport", "teleporter", "tp", "warp", "door", "doors",
+    "doorway", "elevator", "lift", "entrance", "exit", "enter", "gate", "pad" } -- whole words only
+Cx.portalMemo = { seen = {}, count = 0 }
+function Cx.GameMoves(char, from, pos)
+    if os.clock() < Cx.tpOkUntil then return true end
+    if Cx.overlapFor ~= char then
+        Cx.overlapFor = char
+        Cx.overlap.FilterDescendantsInstances = { char }
+    end
+    for _, p in ipairs(workspace:GetPartBoundsInRadius(from, 7, Cx.overlap)) do
+        if Cx.NameHas(Cx.portalMemo, Cx.PortalWords, p.Name, true)
+            or (p.Parent and p.Parent ~= workspace and Cx.NameHas(Cx.portalMemo, Cx.PortalWords, p.Parent.Name, true)) then
+            return true
+        end
+    end
+    for _, p in ipairs(workspace:GetPartBoundsInRadius(pos, 12, Cx.overlap)) do
+        if p:IsA("SpawnLocation") then return true end
+    end
+    return os.clock() - (Cx.othersMovedAt or -99) < 2
+end
+
+-- did other players jump far too? Then it's the game moving everyone.
+Cx.otherSpots = setmetatable({}, { __mode = "k" }) -- [their root] = position
+function Cx.WatchOthers(root)
+    local moved, seen = 0, 0
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local r = plr ~= Player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        if r then
+            seen += 1
+            local was = Cx.otherSpots[r]
+            if was and (r.Position - was).Magnitude > 60 then moved += 1 end
+            Cx.otherSpots[r] = r.Position
+        end
+    end
+    -- two or more, or the only other one in the server
+    if moved >= 2 or (moved == 1 and seen == 1) then
+        Cx.othersMovedAt = os.clock()
+        local held = Cx.tpHeld
+        if held and os.clock() - held.at < 2.5 then -- we pulled you back a moment too early
+            Cx.tpHeld = nil
+            root.CFrame = held.to
+            root.AssemblyLinearVelocity = Vector3.zero
+            lastSafeCFrame = held.to
+            Cx.tpFrom = held.to
+            Notify("moved with everyone")
+        end
+    end
+end
+
+-- being carried: your body is joined to another player (their hands, their item, or a
+-- vehicle they're in). You go back to where they took you, unless
+--  * you're the one driving or holding the item
+--  * you walked onto the seat yourself, or pressed something to accept
+-- who has hold of this part: their body or item is part of it, or pulls it with a rope / drag
+function Cx.HolderOf(part, links)
+    local plr = Cx.OwnerOf(part)
+    if plr then
+        local h = plr.Character:FindFirstChildOfClass("Humanoid")
+        local seat = h and h.SeatPart
+        -- just sitting there too. A driver does take you along
+        if seat and not seat:IsA("VehicleSeat") and not part:FindFirstAncestorOfClass("Tool") then return nil end
+        return plr
+    end
+    for _, j in ipairs(links and part:GetJoints() or {}) do
+        if j:IsA("Constraint") then
+            local a, b = JointEnds(j)
+            plr = (a and Cx.OwnerOf(a)) or (b and Cx.OwnerOf(b))
+            if plr then return plr end
+        end
+    end
+end
+-- some games move a chair without any visible link. A plain chair that starts to fly while you
+-- do nothing, with someone near it holding an item: that's them
+function Cx.ChairPuller(char, root, hum, seat)
+    local v = seat.AssemblyLinearVelocity
+    if v.Magnitude < 25 or hum.MoveDirection.Magnitude > 0.1 or not IsFurniture(seat) then return nil end
+    if Cx.grabLoose or char:FindFirstChildOfClass("Tool") then return nil end -- you may be doing it
+    for i, p in ipairs(root:GetConnectedParts(true)) do
+        if i > 200 then break end
+        if p:IsA("VehicleSeat") then return nil end
+    end
+    local best, near
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local r = plr ~= Player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        if r and plr.Character:FindFirstChildOfClass("Tool") then
+            local far = (r.Position - root.Position).Magnitude
+            if far < (near or 40) then best, near = plr, far end
+        end
+    end
+    return best
+end
+
+function Cx.CheckHeld(char, root, hum)
+    local now = os.clock()
+    local seat = hum.SeatPart
+    if not seat and hum.MoveDirection.Magnitude > 0.1 then Cx.walkedAt = now end
+    if not S.AntiTp then Cx.taken = nil return end
+    if resetting or Cx.holdBusy or now < (Cx.holdNext or 0) then return end
+    Cx.holdNext = now + 0.1
+
+    local holder
+    if not (seat and seat:IsA("VehicleSeat")) then
+        for i, p in ipairs(root:GetConnectedParts(true)) do
+            if i > 400 then break end
+            if not p:IsDescendantOf(char) then
+                holder = Cx.HolderOf(p, i <= 60) -- big builds: ropes only on the nearest parts
+                if holder then break end
+            end
+        end
+        local pulled = not holder and seat and Cx.ChairPuller(char, root, hum, seat)
+        if pulled then holder, Cx.holdOk = pulled, false end -- sitting down there yourself isn't a yes to this
+    end
+    if not holder then
+        Cx.holdOk, Cx.taken = nil, nil
+        -- on a chair you move yourself, the way back moves along
+        if not seat or seat.AssemblyLinearVelocity.Magnitude < 8 or Cx.OwnMove(char, hum) then Cx.freeSpot = root.CFrame end
+        return
+    end
+    if Cx.holdOk == nil then
+        Cx.holdOk = now < Cx.tpOkUntil or (seat ~= nil and now - (Cx.walkedAt or -99) < 0.7)
+    end
+    if Cx.holdOk then return end
+    Cx.taken = holder
+
+    local freed = BreakForeignJoints(true)
+    if seat then
+        hum.Sit = false
+        hum.Jump = true
+    elseif freed == 0 then
+        Cx.taken = nil
+        return -- your own grab
+    end
+    local spot = Cx.freeSpot
+    Cx.holdBusy = true
+    task.delay(0.1, function()
+        Cx.holdBusy = false
+        -- only once nothing is attached, or their item would be dragged along
+        if not (S.AntiTp and spot and root.Parent and Player.Character == char) or JoinedToWorld(root, char) then return end
+        root.AssemblyLinearVelocity = Vector3.zero
+        Cx.Why("taken by a player", root, hum)
+        root.CFrame = spot
+        lastSafeCFrame = spot
+        Cx.tpFrom, Cx.taken = spot, nil
+        if os.clock() - (Cx.holdTold or -99) > 4 then
+            Cx.holdTold = os.clock()
+            Notify("@" .. holder.Name .. " tried to take you")
+        end
+    end)
+end
+
+function Cx.CheckMoved(char, root, dt)
+    local now, pos = os.clock(), root.Position
+    if Cx.tpChar ~= char then -- new body: games place you after a spawn, so wait 5 s
+        Cx.tpChar, Cx.tpFrom, Cx.tpAfter, Cx.tpHeld = char, nil, now + 5, nil
+        Cx.freeSpot, Cx.holdOk = nil, nil
+    end
+    local from = Cx.tpFrom
+    if S.AntiTp and from and now > Cx.tpAfter and not resetting and not root.Anchored
+        and (pos - from.Position).Magnitude > math.max(40, 250 * dt)
+        and not (lastSafeCFrame and (lastSafeCFrame.Position - pos).Magnitude < 12)
+        and not Cx.OwnMove(char, char:FindFirstChildOfClass("Humanoid"))
+        and not Cx.GameMoves(char, from.Position, pos) then
+        if now - (Cx.tpFirst or -99) > 5 then Cx.tpFirst, Cx.tpCount = now, 0 end
+        Cx.tpCount += 1
+        if Cx.tpCount <= 2 then
+            Cx.tpHeld = { to = root.CFrame, at = now }
+            Cx.Why("sudden teleport", root, char:FindFirstChildOfClass("Humanoid"))
+            root.CFrame = from
+            root.AssemblyLinearVelocity = Vector3.zero
+            Notify("pulled you back")
+            return
+        end
+        -- the game insists: let it, and leave it alone for a while
+        Cx.tpAfter = now + 8
+        Notify("teleport allowed")
+    end
+    Cx.tpFrom = root.CFrame
+end
 
 task.wait()
 Section(Pages.character, "movement")
@@ -3103,6 +3644,12 @@ do
             if Cx.theme == theme[1] then return end
             Cx.theme = theme[1]
             Recolor(Cx.Palette(theme))
+            task.spawn(function()
+                local map = Cx.ThemeArt(theme[1])
+                for _, o in ipairs(GUI:GetDescendants()) do
+                    if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and map[o.Image] then o.Image = map[o.Image] end
+                end
+            end)
             Mark()
             WriteJSON("theme.json", { name = theme[1] })
             Notify(theme[1] .. " saved")
@@ -3193,16 +3740,23 @@ end)
 
 -- SHADERS page: NVIDIA-style filter with presets and live sliders, only on your screen.
 -- Settings are saved to cherryloader/shaders.json and come back next time.
-do
+-- (its own function: Lua allows 200 active locals per function, and the main one is full)
+function Cx.BuildShaders()
     local Lighting = game:GetService("Lighting")
     local page = ScrollPage("shaders")
 
     local FX = {
         exposure = 0, brightness = 0, contrast = 0, saturation = 0,
         warmth = 0, bloom = 0, sunrays = 0, blur = 0, depth = 0,
-        vignette = 0, halftone = 0,
-        glow = 0, glowtop = 270, glowlow = 25, -- sky glow: amount, and the hue at the top and bottom
-        tint = 0, tinthue = 320,               -- a color over everything: amount and hue
+        haze = 0, sun = 0, -- fog in the distance, strength of the sunlight
+        sky = 0, -- which of our painted skies (0 = the game's own)
+        -- the four color wheels, each an amount and a hue
+        shadow = 0, shadowhue = 210, -- colors the dark parts
+        tint = 0, tinthue = 320,     -- colors the bright parts
+        glow = 0, glowtop = 270,     -- top of the sky
+        glowb = 0, glowlow = 25,     -- the sky near the horizon, haze and sunlight
+        mid = 0, midhue = 40, off = 0, offhue = 210, -- the middle tones, everything
+        liftm = 0, gammam = 0, gainm = 0, offm = 0, -- the wheels' master values: brightness
         strength = 1, -- scales the whole filter; presets keep it
     }
     local BASE = table.clone(FX) -- every slider's resting value
@@ -3211,11 +3765,13 @@ do
         for k, v in pairs(stored) do
             if FX[k] ~= nil and type(v) == "number" then FX[k] = v end
         end
+        if stored.glow and not stored.glowb then FX.glowb = FX.glow end -- saved before the wheels
     end
 
+    FX.sky = math.max(math.floor(FX.sky), 0)
     if FX.strength < 0.5 then FX.strength = 1 end -- too low made every filter look off
+    local V = table.clone(FX) -- what's on screen right now; fades towards FX
     local fx = {}          -- effect instances while the filter is on
-    local baseExposure = nil
     local redraw = {}      -- slider key -> redraw function
     local presetTiles = {} -- { tile, preset }
 
@@ -3229,7 +3785,725 @@ do
     -- cycles rebuild Lighting and used to wipe the filter. A watchdog below puts
     -- them back if anything still removes them.
     local EFFECTS = { "cc", "bloom", "rays", "blur", "dof" }
-    local function Apply()
+    -- the game's own light and air settings we change. The game's value is remembered
+    -- (and followed, if the game changes it: day cycles, weather) and put back afterwards.
+    local owned = {} -- [object] = { [property] = { base, last } }
+    local function Own(o, prop, amount, make)
+        local slots = owned[o]
+        if not slots then slots = {} owned[o] = slots end
+        local now, s = o[prop], slots[prop]
+        if not s then
+            if amount == 0 then return end
+            s = { base = now }
+            slots[prop] = s
+        elseif now ~= s.last then
+            s.base = now
+        end
+        local v = s.base
+        if amount ~= 0 then v = make(s.base) end
+        if v ~= now then o[prop] = v end
+        s.last = o[prop]
+    end
+    local function GiveBack()
+        for o, slots in pairs(owned) do
+            for prop, s in pairs(slots) do
+                pcall(function() if o[prop] == s.last then o[prop] = s.base end end)
+            end
+        end
+        table.clear(owned)
+    end
+    -- the map's own Atmosphere or Sky; ours only while it's needed and the map has none
+    local function MapObject(class, key, needed, props)
+        local theirs
+        for _, o in ipairs(Lighting:GetChildren()) do
+            if o:IsA(class) and o ~= fx[key] then theirs = o break end
+        end
+        if fx[key] and (theirs or not needed or fx[key].Parent ~= Lighting) then
+            owned[fx[key]] = nil
+            fx[key]:Destroy()
+            fx[key] = nil
+        end
+        if theirs then return theirs end
+        if needed and not fx[key] then
+            props.Name, props.Parent = "CherryFx", Lighting
+            fx[key] = New(class, props)
+        end
+        return fx[key]
+    end
+
+    -- Photo credits: Milky Way: ESO/S. Brunier (CC BY 4.0), recolored
+    -- At night Roblox darkens the sky picture itself, so even the starry ones use a daytime clock;
+    -- dim turns the sunlight down instead.
+    -- PAINTED SKIES: a picture of the sky plus light that fits it: time of day (sun height),
+    -- the light in open shade, indoors, on sunlit surfaces, and the color of the far haze
+    local rgb = Color3.fromRGB
+    -- up / low: its colors at the top and the horizon (the wheels start from these)
+    -- look: the picture settings that go with it
+    -- clouds: big clouds float past and change shape; the color is for the thin ones up high.
+    -- curtains: aurora that ripples (which one, direction, height).
+    -- stars / count: twinkling stars. shots: shooting stars, rain: how many at once.
+    -- fixed: things that stay in one place and glow, sway or bob. birds / streams: flocks, petals far away.
+    -- air: what floats in the wind around you
+    -- six: every direction has its own picture. space: its own sun, moon and stars, clear air
+    local SKIES = {
+        { name = "sunset", six = true, space = true, up = rgb(92, 56, 150), low = rgb(255, 170, 116), clock = 17, out = rgb(150, 104, 130), amb = rgb(66, 44, 60),
+            top = rgb(80, 34, 8), haze = rgb(255, 170, 124), look = { contrast = 0.05, bloom = 0.25 },
+            clouds = rgb(255, 160, 152), stars = rgb(255, 232, 226), count = 20, shots = rgb(255, 226, 200), air = { "glow" }, glow = rgb(255, 190, 130) },
+        { name = "golden", six = true, space = true, up = rgb(44, 116, 206), low = rgb(255, 232, 176), clock = 15.5, out = rgb(150, 146, 140), amb = rgb(66, 62, 58),
+            top = rgb(54, 36, 6), haze = rgb(255, 228, 180), look = { warmth = 0.05, contrast = 0.05, bloom = 0.15 },
+            clouds = rgb(255, 250, 240), air = { "glow" }, glow = rgb(255, 236, 170), birds = rgb(66, 78, 128),
+            fixed = {
+                { pic = "rays_1", az = 0, el = 24, wide = 120, color = rgb(255, 248, 222), sway = 5, pace = 0.16, dim = 0.55, wave = 0.3 },
+                { pic = "rays_2", az = 0, el = 24, wide = 108, color = rgb(255, 238, 196), sway = -6, pace = 0.23, dim = 0.6, wave = 0.35 },
+                { pic = "halo", az = 0, el = 24, wide = 62, color = rgb(255, 250, 226), pace = 0.5, dim = 0.35, wave = 0.3 },
+            } },
+        { name = "cherry", six = true, space = true, up = rgb(108, 130, 228), low = rgb(255, 222, 230), clock = 15, out = rgb(156, 134, 156), amb = rgb(72, 58, 70),
+            top = rgb(40, 14, 28), haze = rgb(255, 214, 226), look = { contrast = 0.04, bloom = 0.18 },
+            clouds = rgb(255, 236, 246), stars = rgb(255, 255, 255), count = 26, air = { "petals", "glow" }, glow = rgb(255, 214, 236), streams = true,
+            fixed = {
+                { pic = "halo", az = 0, el = 34, wide = 46, color = rgb(255, 246, 252), pace = 0.5, dim = 0.1, wave = 0.35 },
+                { pic = "heart_cloud", az = 44, el = 29, wide = 19, bob = 0.8, pace = 0.45 },
+            } },
+        { name = "lavender", six = true, space = true, up = rgb(94, 64, 180), low = rgb(244, 214, 255), clock = 15, out = rgb(142, 122, 174), amb = rgb(64, 54, 84),
+            top = rgb(34, 14, 50), haze = rgb(226, 194, 252), look = { contrast = 0.04, bloom = 0.2 },
+            clouds = rgb(244, 230, 255), stars = rgb(255, 246, 255), count = 36, shots = rgb(246, 226, 255), air = { "hearts", "glow" }, glow = rgb(232, 206, 255),
+            fixed = {
+                { pic = "moon", az = 4, el = 34, wide = 30, sway = 4, bob = 0.5, pace = 0.4 },
+            } },
+        { name = "aurora", file = "sky5_", six = true, space = true, up = rgb(8, 16, 40), low = rgb(24, 84, 86), clock = 14, dim = 0.3, out = rgb(74, 128, 122),
+            amb = rgb(30, 58, 58), top = rgb(0, 50, 34), haze = rgb(30, 92, 90), look = { contrast = 0.05, bloom = 0.3 },
+            curtains = { { 1, 190, 34 }, { 2, 120, 34 }, { 3, 20, 34 }, { 1, 285, 34 } },
+            air = { "snow", "glow" }, glow = rgb(170, 255, 226), stars = rgb(210, 255, 240), count = 50, shots = rgb(200, 255, 236) },
+    }
+    -- saved by name, so adding or removing skies doesn't change yours
+    FX.sky = 0
+    for i, sky in ipairs(SKIES) do
+        if type(stored) == "table" and stored.skyname == sky.name then FX.sky = i end
+    end
+    V.sky = FX.sky
+    -- the game's own day cycle keeps moving the clock: hold ours, remember theirs for later
+    local clock = {}
+    local function Clock(hour)
+        if hour == clock.want then return end
+        if clock.conn then clock.conn:Disconnect() clock.conn = nil end
+        if not clock.want then clock.base = Lighting.ClockTime end
+        clock.want = hour
+        Lighting.ClockTime = hour or clock.base
+        if not hour then return end
+        clock.conn = Lighting:GetPropertyChangedSignal("ClockTime"):Connect(function()
+            local now = Lighting.ClockTime
+            if math.abs(now - hour) < 0.01 then return end
+            clock.base = now
+            Lighting.ClockTime = hour
+        end)
+    end
+
+    local Apply
+    -- a sky picture is used straight from its file, without reading it first: that's what made
+    -- skies slow. A changed picture needs a new file name (sky4_ -> sky5_)
+    local function SkyPicture(name)
+        local path = DIR .. "/" .. name
+        if not isfile(path) then
+            if makefolder and isfolder and not isfolder(DIR) then makefolder(DIR) end
+            local png = game:HttpGet(Cx.repo .. name)
+            assert(png:sub(2, 4) == "PNG", "download failed")
+            writefile(path, png)
+        end
+        return getcustomasset(path)
+    end
+    local function LoadSky(sky) -- the first time you point at or pick a sky
+        if sky.loading then return end
+        sky.loading = true
+        task.spawn(function()
+            local parts, got, left = {}, {}, 0
+            for _, f in ipairs({ "Ft", "Bk", "Lf", "Rt", "Up", "Dn" }) do
+                -- six: every direction has its own picture. The others repeat one side four times
+                parts[f] = sky.six and f:lower() or f == "Up" and "up" or f == "Dn" and "down" or "side"
+            end
+            for _, part in pairs(parts) do
+                if got[part] == nil then
+                    got[part] = false
+                    left += 1
+                    task.spawn(function() -- all at once
+                        local name = (sky.file or "sky4_") .. sky.name .. "_" .. part .. ".png"
+                        local ok, url = pcall(SkyPicture, name)
+                        if ok and url then got[part] = url else warn("[TokiMeki] " .. name .. ": " .. tostring(url)) end
+                        left -= 1
+                    end)
+                end
+            end
+            while left > 0 do task.wait() end
+            local face, ids = {}, {}
+            for f, part in pairs(parts) do face["Skybox" .. f] = got[part] end
+            for part, url in pairs(got) do
+                if not url then
+                    sky.failed = true -- picking it again tries again
+                    Notify("sky picture didn't load")
+                    return
+                end
+                table.insert(ids, url)
+            end
+            -- swap it in once it's ready, so there's no empty sky in between
+            local ready = false
+            task.spawn(function()
+                pcall(function()
+                    game:GetService("ContentProvider"):PreloadAsync(ids, function(id, status)
+                        if status ~= Enum.AssetFetchStatus.Success then
+                            warn("[TokiMeki] " .. sky.name .. " sky: " .. tostring(status) .. " " .. tostring(id))
+                        end
+                    end)
+                end)
+                ready = true
+            end)
+            local t0 = os.clock()
+            while not ready and os.clock() - t0 < 4 do task.wait() end
+            sky.face = face
+            if S.Shaders and SKIES[FX.sky] == sky then Apply() end
+        end)
+    end
+
+    -- MOVING SKY: the picture itself stays still. In front of it, far behind the map, separate clouds
+    -- float past in the wind, stars twinkle where they are and the aurora waves; petals or lights
+    -- fall around you. All of it hangs on invisible parts that follow your camera, only on your screen.
+    local FAR = 5000
+    local move = {}
+    local function StopMove()
+        if move.conn then move.conn:Disconnect() end
+        for _, part in ipairs(move.parts or {}) do part:Destroy() end
+        move = {}
+    end
+    local function InOut(peak) -- invisible, visible, invisible again
+        return NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, peak),
+            NumberSequenceKeypoint.new(0.75, peak), NumberSequenceKeypoint.new(1, 1),
+        })
+    end
+    local function Ease(a, b, x)
+        x = math.clamp((x - a) / (b - a), 0, 1)
+        return x * x * (3 - 2 * x)
+    end
+    local function Toward(az, el)
+        return Vector3.new(math.sin(az) * math.cos(el), math.sin(el), math.cos(az) * math.cos(el))
+    end
+    local function StartMove(sky)
+        local m = { name = sky.name, parts = {} }
+        move = m
+        local function FlatPart(size)
+            local part = New("Part", {
+                Name = "CherryFx", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false,
+                CastShadow = false, Transparency = 1, Size = size, Parent = workspace.CurrentCamera,
+            })
+            table.insert(m.parts, part)
+            return part
+        end
+        local centre = FlatPart(Vector3.one)
+        task.spawn(function()
+            local names = { "twinkle.png" }
+            local function Need(...)
+                for _, name in ipairs({ ... }) do
+                    if not table.find(names, name .. ".png") then table.insert(names, name .. ".png") end
+                end
+            end
+            local function NeedReel(name)
+                for k = 1, 6 do Need(name .. "_" .. k) end
+            end
+            if sky.clouds then
+                for k = 1, 3 do NeedReel("cloud_" .. sky.name .. "_" .. k) end
+                Need("wisp_1", "wisp_2")
+            end
+            for _, c in ipairs(sky.curtains or {}) do NeedReel("aurora_" .. c[1]) end
+            for _, d in ipairs(sky.fixed or {}) do Need(d.pic) end
+            if sky.birds then Need("birds") end
+            if sky.streams then Need("petals_1", "petals_2") end
+            for _, kind in ipairs(sky.air or {}) do
+                if kind ~= "glow" then Need(kind == "snow" and "flake" or kind == "hearts" and "heart_soft" or "petal") end
+            end
+            local pic, ids = {}, {}
+            for _, name in ipairs(names) do
+                local ok, url = pcall(SkyPicture, name)
+                if ok then
+                    pic[name] = url
+                    table.insert(ids, url)
+                else
+                    warn("[TokiMeki] " .. name .. ": " .. tostring(url))
+                end
+            end
+            pcall(function() game:GetService("ContentProvider"):PreloadAsync(ids) end)
+            if move ~= m or not Alive then return end
+
+            local rnd = Random.new()
+            local cam = workspace.CurrentCamera
+            local flat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+            flat = flat.Magnitude > 0.01 and flat.Unit or Vector3.new(0, 0, -1)
+            local wind = Vector3.new(-flat.Z, 0, flat.X) -- blows across what you're looking at
+            local function Floating(name, color)
+                local at = New("Attachment", { Parent = centre })
+                local gui = New("BillboardGui", { Adornee = at, LightInfluence = 0, AlwaysOnTop = false, Active = false, Parent = centre })
+                local img = New("ImageLabel", {
+                    Image = pic[name] or "", ImageColor3 = color, ImageTransparency = 1, BackgroundTransparency = 1,
+                    Size = UDim2.fromScale(1, 1), Parent = gui,
+                })
+                return { at = at, gui = gui, img = img }
+            end
+            -- a picture this wide (degrees) in that direction. Pictures always face the screen, which
+            -- stretches them at its edges: this evens that out
+            local eyeLook = cam.CFrame.LookVector
+            local function Show(o, way, dist, wide, tall)
+                local ahead = way:Dot(eyeLook)
+                o.gui.Enabled = ahead > 0.03
+                if ahead <= 0.03 then return end
+                o.at.Position = way * dist
+                local size = dist * wide * math.sqrt(ahead)
+                o.gui.Size = UDim2.fromScale(size, size * tall)
+            end
+            -- a picture in six shapes that melt into each other, round and round
+            local function Reel(name, color)
+                local o = Floating(name .. "_1.png", color)
+                o.reel, o.start = { o.img }, rnd:NextNumber(0, 6)
+                for k = 2, 6 do
+                    o.reel[k] = New("ImageLabel", {
+                        Image = pic[name .. "_" .. k .. ".png"] or "", ImageColor3 = color, ImageTransparency = 1,
+                        BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = o.gui,
+                    })
+                end
+                return o
+            end
+            local function Play(o, at, seen, solid)
+                if not o.gui.Enabled then return end
+                at = (at + o.start) % 6
+                local this = math.floor(at) + 1
+                local after, q = this % 6 + 1, at % 1
+                if o.this ~= this then
+                    o.this = this
+                    for k, img in ipairs(o.reel) do
+                        img.ZIndex = k == after and 2 or 1
+                        img.ImageTransparency = 1
+                    end
+                end
+                -- a cloud must never turn see-through: the next shape covers this one before it goes. Light just blends
+                local old = solid and math.min((1 - q) / 0.15, 1) or math.cos(q * math.pi / 2)
+                local new = solid and math.min(q / 0.85, 1) or math.sin(q * math.pi / 2)
+                o.reel[this].ImageTransparency = 1 - seen * old
+                o.reel[after].ImageTransparency = 1 - seen * new
+            end
+            local passing, twinkles, curtains, fixed, birds = {}, {}, {}, {}, {}
+            -- along: where it is on its way past you, side: how far off that way is, high: overhead
+            local function Pass(name, color, k, count, speed, big, tall, high, side)
+                local o = high and Floating(name .. ".png", color) or Reel(name, color)
+                o.side = (k % 2 == 0 and 1 or -1) * side
+                o.along = -2.6 + 5.2 * (k - rnd:NextNumber(0.2, 0.8)) / count
+                o.speed, o.big, o.tall, o.high = speed, big, tall, high
+                table.insert(passing, o)
+                return o
+            end
+            if sky.clouds then
+                for k = 1, 10 do
+                    Pass("cloud_" .. sky.name .. "_" .. (k % 3 + 1), WHITE, k, 10, rnd:NextNumber(0.016, 0.024), rnd:NextNumber(1, 1.35), 0.5, nil, rnd:NextNumber(0.95, 1.6))
+                end
+                for k = 1, 8 do
+                    Pass("wisp_" .. (k % 2 + 1), sky.clouds, k, 8, rnd:NextNumber(0.02, 0.028), rnd:NextNumber(0.8, 1.3), 0.375, rnd:NextNumber(0.6, 0.9), rnd:NextNumber(0.5, 1.5))
+                end
+            end
+            if sky.streams then
+                for k = 1, 4 do
+                    local o = Pass("petals_" .. (k % 2 + 1), WHITE, k, 4, rnd:NextNumber(0.07, 0.11), rnd:NextNumber(0.55, 0.9), 0.5, rnd:NextNumber(0.3, 0.75), rnd:NextNumber(0.7, 1.2))
+                    o.near, o.phase = true, k * 1.3
+                end
+            end
+            for k = 1, sky.count or 0 do
+                local o = Floating("twinkle.png", sky.stars)
+                o.at.Position = Toward(rnd:NextNumber(0, 2 * math.pi), math.rad(rnd:NextNumber(12, 75))) * (FAR + 2500)
+                o.size = (FAR + 2500) * (k % 5 == 0 and rnd:NextNumber(0.075, 0.1) or rnd:NextNumber(0.028, 0.055))
+                o.pace, o.phase = rnd:NextNumber(0.9, 2.6), rnd:NextNumber(0, 6.28)
+                twinkles[k] = o
+            end
+            for k, c in ipairs(sky.curtains or {}) do
+                local o = Reel("aurora_" .. c[1], WHITE)
+                o.az, o.el, o.pace, o.phase = c[2], c[3], rnd:NextNumber(0.5, 0.8), k * 1.7
+                curtains[k] = o
+            end
+            for k, d in ipairs(sky.fixed or {}) do
+                local o = Floating(d.pic .. ".png", d.color or WHITE)
+                o.d, o.phase, o.wide = d, k * 2.1, 2 * math.tan(math.rad(d.wide / 2))
+                fixed[k] = o
+            end
+            if sky.birds then -- a flock of five, flying in a V
+                for flock = 1, 1 do
+                    local lead = { along = -2 + flock * 1.1, side = (flock == 2 and -1 or 1) * rnd:NextNumber(0.8, 1.1), high = rnd:NextNumber(0.26, 0.42), speed = rnd:NextNumber(0.03, 0.04) }
+                    for k = 1, 5 do
+                        local o = Floating("birds.png", sky.birds)
+                        o.img.ImageRectSize = Vector2.new(128, 64)
+                        local row = math.floor(k / 2)
+                        o.lead, o.first = lead, k == 1
+                        o.back, o.out = row * rnd:NextNumber(0.045, 0.06), (k % 2 == 0 and 1 or -1) * row * rnd:NextNumber(0.022, 0.032)
+                        o.size, o.phase = rnd:NextNumber(0.034, 0.044), rnd:NextNumber(0, 8)
+                        table.insert(birds, o)
+                    end
+                end
+            end
+            local shots = {}
+            if sky.shots then
+                for k = 1, sky.rain or 1 do
+                    local tail, head = New("Attachment", { Parent = centre }), New("Attachment", { Parent = centre })
+                    shots[k] = { tail = tail, head = head, at = os.clock() + 1.5 + (k - 1) * 0.35, beam = New("Beam", {
+                        Attachment0 = tail, Attachment1 = head, FaceCamera = true, Segments = 1, Width0 = 0, Width1 = 8,
+                        Color = ColorSequence.new(sky.shots), LightEmission = 1, LightInfluence = 0, Enabled = false,
+                        Transparency = NumberSequence.new(1, 0), Parent = centre,
+                    }) }
+                end
+            end
+            local breezes, ray, roofAt, gustAt = {}, RaycastParams.new(), 0, os.clock() + 6
+            ray.FilterType = Enum.RaycastFilterType.Exclude
+            for _, kind in ipairs(sky.air or {}) do
+                local falls = kind == "petals" or kind == "snow"
+                local b = { kind = kind, lift = Vector3.new(0, falls and 22 or 4, 0), part = FlatPart(falls and Vector3.new(80, 1, 80) or Vector3.new(60, 18, 60)) }
+                local set = kind == "petals" and {
+                    Texture = pic["petal.png"] or "", LightInfluence = 0.4, Rate = 13, Lifetime = NumberRange.new(8, 11),
+                    EmissionDirection = Enum.NormalId.Bottom, Speed = NumberRange.new(2, 4), SpreadAngle = Vector2.new(35, 35),
+                    Acceleration = wind * 0.8 + Vector3.new(0, -0.15, 0), Rotation = NumberRange.new(0, 360), RotSpeed = NumberRange.new(-110, 110),
+                    Size = NumberSequence.new(0.42, 0.34), Transparency = InOut(0.05),
+                } or kind == "snow" and {
+                    Texture = pic["flake.png"] or "", Color = ColorSequence.new(Color3.fromRGB(226, 255, 250)), LightEmission = 0.5, LightInfluence = 0,
+                    Rate = 16, Lifetime = NumberRange.new(8, 12), EmissionDirection = Enum.NormalId.Bottom, Speed = NumberRange.new(1.6, 3),
+                    SpreadAngle = Vector2.new(25, 25), Acceleration = wind * 0.25, Size = NumberSequence.new(0.2, 0.14), Transparency = InOut(0.15),
+                } or kind == "hearts" and { -- a few small ones, rising like bubbles
+                    Texture = pic["heart_soft.png"] or "", LightEmission = 0.3, LightInfluence = 0, Rate = 3, Lifetime = NumberRange.new(5, 8),
+                    EmissionDirection = Enum.NormalId.Top, Speed = NumberRange.new(0.6, 1.4), SpreadAngle = Vector2.new(20, 20),
+                    Acceleration = wind * 0.15, Rotation = NumberRange.new(-20, 20), RotSpeed = NumberRange.new(-12, 12),
+                    Size = NumberSequence.new(0.22, 0.34), Transparency = InOut(0.2),
+                } or {
+                    Texture = pic["twinkle.png"] or "", Color = ColorSequence.new(sky.glow), LightEmission = 1, LightInfluence = 0,
+                    Rate = 6, Lifetime = NumberRange.new(4, 7), Speed = NumberRange.new(0.2, 0.7), SpreadAngle = Vector2.new(180, 180),
+                    Acceleration = wind * 0.1 + Vector3.new(0, 0.08, 0), Size = NumberSequence.new(0.28, 0.12), Transparency = InOut(0.25),
+                }
+                set.Parent = b.part
+                b.air = New("ParticleEmitter", set)
+                table.insert(breezes, b)
+            end
+
+            local starsAt = 0
+            m.conn = RunService.RenderStepped:Connect(Cx.Timed(function(dt)
+                local view = workspace.CurrentCamera
+                if not view or not centre.Parent then return end
+                local now, eye = os.clock(), view.CFrame.Position
+                centre.CFrame = CFrame.new(eye)
+                eyeLook = view.CFrame.LookVector
+                for _, o in ipairs(passing) do
+                    o.along += o.speed * dt
+                    if o.along > 2.6 then o.along -= 5.2 end -- gone in the distance: comes in again on the other side
+                    local high = o.high or 0
+                    if o.near then high += 0.05 * math.sin(now * 0.7 + o.phase) end
+                    local spot = flat * o.side + wind * o.along + Vector3.new(0, high, 0)
+                    local off = spot.Magnitude
+                    local way = spot.Unit
+                    if not o.high then way = (way + Vector3.new(0, 0.21 * o.big / off, 0)).Unit end -- clouds stand on the horizon
+                    -- nearer ones in front, thin high ones behind
+                    Show(o, way, FAR + (o.near and -400 or o.high and 1500 or 0) + off * 200, o.big * 1.68 / off, o.tall)
+                    local seen = Ease(2.6, 1.7, math.abs(o.along))
+                    if o.reel then
+                        Play(o, now / 2.2, seen, true)
+                    else
+                        o.img.ImageTransparency = 1 - seen
+                    end
+                end
+                for _, o in ipairs(fixed) do
+                    local d = o.d
+                    local beat = math.sin(now * (d.pace or 0.3) + o.phase)
+                    Show(o, Toward(math.rad(d.az), math.rad(d.el + (d.bob or 0) * beat)), FAR + 2200 + o.phase * 20, o.wide, 1)
+                    o.img.ImageTransparency = (d.dim or 0) + (d.wave or 0) * (0.5 + 0.5 * math.sin(now * (d.pace or 0.3) * 1.7 + o.phase))
+                    if d.sway then o.img.Rotation = d.sway * beat end
+                end
+                for _, o in ipairs(birds) do
+                    local lead = o.lead
+                    if o.first then
+                        lead.along += lead.speed * dt
+                        if lead.along > 2.4 then lead.along -= 4.8 end
+                    end
+                    local spot = flat * (lead.side + o.out) + wind * (lead.along - o.back)
+                        + Vector3.new(0, lead.high + 0.012 * math.sin(now * 0.8 + o.phase), 0)
+                    Show(o, spot.Unit, FAR - 300, o.size / spot.Magnitude, 0.5)
+                    local glide = math.sin(now * 0.5 + o.phase) > 0.55 -- wings still for a moment
+                    o.img.ImageRectOffset = Vector2.new(glide and 0 or math.floor(now * 9 + o.phase) % 8 * 128, 0)
+                    o.img.ImageTransparency = 1 - 0.85 * Ease(2.4, 1.6, math.abs(lead.along))
+                end
+                for _, o in ipairs(curtains) do
+                    Show(o, Toward(math.rad(o.az), math.rad(o.el)), FAR + 3000 + o.phase, 2 * math.tan(math.rad(42)), 0.75)
+                    Play(o, now / 1.8, 0.8 + 0.2 * math.sin(now * o.pace + o.phase))
+                end
+                if now > starsAt then -- 30 times a second is plenty
+                    starsAt = now + 0.033
+                    for _, o in ipairs(twinkles) do
+                        local glow = (0.5 + 0.5 * math.sin(now * o.pace + o.phase)) ^ 2
+                        local size = o.size * (0.45 + 0.55 * glow)
+                        o.gui.Size = UDim2.fromScale(size, size)
+                        o.img.ImageTransparency = 0.85 - 0.85 * glow
+                        o.img.Rotation = 10 * math.sin(now * o.pace * 0.5 + o.phase)
+                    end
+                end
+                local roofed
+                if now > roofAt then -- none of it indoors; your own hat isn't a roof
+                    roofAt = now + 0.5
+                    ray.FilterDescendantsInstances = { Player.Character }
+                    roofed = workspace:Raycast(eye, Vector3.new(0, 60, 0), ray) ~= nil
+                end
+                local gust = now > gustAt
+                if gust then gustAt = now + rnd:NextNumber(7, 13) end
+                for _, b in ipairs(breezes) do
+                    b.part.CFrame = CFrame.new(eye + b.lift)
+                    if roofed ~= nil then b.air.Enabled = not roofed end
+                    if gust and b.kind == "petals" and b.air.Enabled then b.air:Emit(16) end -- a gust of wind
+                end
+                for k, shot in ipairs(shots) do
+                    if now > shot.at then
+                        if not shot.from then -- somewhere in the part of the sky you're looking at; the others follow the first
+                            local lead = shots[1]
+                            if k == 1 or not lead.az then
+                                shot.az = math.atan2(eyeLook.X, eyeLook.Z) + math.rad(rnd:NextNumber(-40, 40))
+                                shot.side = rnd:NextInteger(0, 1) * 2 - 1
+                            else
+                                shot.az, shot.side = lead.az + math.rad(rnd:NextNumber(-24, 24)), lead.side
+                            end
+                            shot.from = Toward(shot.az, math.rad(rnd:NextNumber(26, 52))) * 1500
+                            shot.way = Vector3.new(math.cos(shot.az) * shot.side, -0.45, -math.sin(shot.az) * shot.side) * rnd:NextNumber(560, 900)
+                            shot.beam.Enabled = true
+                        end
+                        local q = (now - shot.at) / 0.9
+                        shot.head.Position = shot.from + shot.way * math.min(q * 1.3, 1)
+                        shot.tail.Position = shot.from + shot.way * math.clamp(q * 1.3 - 0.35, 0, 1) -- the tail catches up at the end
+                        shot.beam.Width1 = 8 * math.clamp((1.04 - q) * 4, 0, 1)
+                        if q >= 1.04 then
+                            shot.beam.Enabled, shot.from = false, nil
+                            shot.at = k == 1 and now + rnd:NextNumber(2, 6) or shots[1].at + (k - 1) * rnd:NextNumber(0.2, 0.5)
+                            if k > 1 and shot.at < now then shot.at = now + rnd:NextNumber(2, 6) end
+                        end
+                    end
+                end
+            end))
+        end)
+    end
+    local function MoveSky(sky)
+        local want = sky and sky.name and S.SkyMove
+        if want and move.name == sky.name and move.parts[1].Parent then return end
+        StopMove()
+        if want then StartMove(sky) end
+    end
+
+    -- SKY PAINTER: makes a small PNG from a gradient (colors by height) and our cloud map
+    local CRC = {}
+    for n = 0, 255 do
+        local c = n
+        for _ = 1, 8 do
+            if bit32.band(c, 1) == 1 then
+                c = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))
+            else
+                c = bit32.rshift(c, 1)
+            end
+        end
+        CRC[n] = c
+    end
+    local function U32(b, at, v)
+        buffer.writeu8(b, at, bit32.band(bit32.rshift(v, 24), 255))
+        buffer.writeu8(b, at + 1, bit32.band(bit32.rshift(v, 16), 255))
+        buffer.writeu8(b, at + 2, bit32.band(bit32.rshift(v, 8), 255))
+        buffer.writeu8(b, at + 3, bit32.band(v, 255))
+    end
+    local function Seal(out, at, len) -- a chunk's length and checksum
+        U32(out, at, len)
+        local c = 0xFFFFFFFF
+        for i = at + 4, at + 7 + len do
+            c = bit32.bxor(CRC[bit32.band(bit32.bxor(c, buffer.readu8(out, i)), 255)], bit32.rshift(c, 8))
+        end
+        U32(out, at + 8 + len, bit32.bxor(c, 0xFFFFFFFF))
+    end
+    local function Png(size, raw)
+        local n = buffer.len(raw)
+        local zlen = 2 + math.ceil(n / 65535) * 5 + n + 4
+        local out = buffer.create(57 + zlen)
+        buffer.writestring(out, 0, "\137PNG\r\n\26\n")
+        buffer.writestring(out, 12, "IHDR")
+        U32(out, 16, size)
+        U32(out, 20, size)
+        buffer.writeu8(out, 24, 8)
+        buffer.writeu8(out, 25, 2)
+        Seal(out, 8, 13)
+        buffer.writestring(out, 37, "IDAT")
+        buffer.writeu8(out, 41, 120)
+        buffer.writeu8(out, 42, 1)
+        local p = 43
+        local from = 0
+        while from < n do
+            local len = math.min(n - from, 65535)
+            buffer.writeu8(out, p, from + len >= n and 1 or 0)
+            buffer.writeu16(out, p + 1, len)
+            buffer.writeu16(out, p + 3, 65535 - len)
+            buffer.copy(out, p + 5, raw, from, len)
+            p += 5 + len
+            from += len
+        end
+        local a = 1
+        local b = 0
+        for i = 0, n - 1 do
+            a = (a + buffer.readu8(raw, i)) % 65521
+            b = (b + a) % 65521
+        end
+        U32(out, p, b * 65536 + a)
+        Seal(out, 33, zlen)
+        buffer.writestring(out, 45 + zlen + 4, "IEND")
+        Seal(out, 45 + zlen, 0)
+        return buffer.tostring(out)
+    end
+    -- kind: 0 = a side, 1 = up, -1 = down. lut: 512 colors from straight down to straight up
+    local function PaintFace(size, kind, lut, mask, cloud)
+        local raw = buffer.create(size * (size * 3 + 1))
+        local at = 0
+        for y = 0, size - 1 do
+            at += 1
+            local ty = 1 - (y + 0.5) / size * 2
+            for x = 0, size - 1 do
+                local tx = (x + 0.5) / size * 2 - 1
+                local e = 0
+                if kind == 0 then
+                    e = math.atan2(ty, math.sqrt(tx * tx + 1))
+                else
+                    e = math.atan2(kind, math.sqrt(tx * tx + ty * ty))
+                end
+                local k = math.floor((math.deg(e) + 90) / 180 * 511 + 0.5) * 3
+                local m = 0
+                if mask then
+                    m = buffer.readu8(mask, y * size + x) / 255 * 0.8
+                end
+                local grain = math.random()
+                for q = 0, 2 do
+                    local v = lut[k + q]
+                    v += (cloud[q] - v) * m
+                    buffer.writeu8(raw, at, math.clamp(math.floor(v + grain), 0, 255))
+                    at += 1
+                end
+            end
+        end
+        return Png(size, raw)
+    end
+    local function MakeLut(stops) -- stops: { height in degrees, r, g, b }
+        local lut = {}
+        local s = 1
+        for i = 0, 511 do
+            local e = i / 511 * 180 - 90
+            while s < #stops - 1 and e > stops[s + 1][1] do
+                s += 1
+            end
+            local lo = stops[s]
+            local hi = stops[s + 1]
+            local f = math.clamp((e - lo[1]) / (hi[1] - lo[1]), 0, 1)
+            for q = 0, 2 do
+                lut[i * 3 + q] = lo[q + 2] + (hi[q + 2] - lo[q + 2]) * f
+            end
+        end
+        return lut
+    end
+
+    -- WINDOWS: shiny parts mirror the sky, so our sky would be painted on every window.
+    -- Their reflection is off while a sky of ours is on, and comes back after.
+    local shiny = setmetatable({}, { __mode = "k" })
+    local matte = false
+    local function Dull(o)
+        if o:IsA("BasePart") and o.Reflectance > 0 then
+            if not shiny[o] then shiny[o] = o.Reflectance end
+            o.Reflectance = 0
+        end
+    end
+    local function Matte(on)
+        if on == matte then return end
+        matte = on
+        task.spawn(function()
+            if on then
+                for i, o in ipairs(workspace:GetDescendants()) do
+                    if not matte then return end
+                    pcall(Dull, o)
+                    if i % 1500 == 0 then task.wait() end -- big maps: a little per frame
+                end
+            else
+                for o, was in pairs(shiny) do pcall(function() o.Reflectance = was end) end
+                table.clear(shiny)
+            end
+        end)
+    end
+    Bind(workspace.DescendantAdded, function(o)
+        if matte then pcall(Dull, o) end
+    end)
+
+    -- WHEEL SKY: the SKY and HORIZON wheels paint a new sky with these colors. It is painted
+    -- a moment after you stop dragging, and swapped in once it has loaded.
+    local Made = { count = 0 }
+    pcall(function() -- pictures left from earlier runs
+        for _, file in ipairs(listfiles(DIR .. "/cache")) do
+            if file:find("wheel_%d") then delfile(file) end
+        end
+    end)
+    local function Blend(a, b, k) -- through the color wheel, so blue to orange passes pink, not grey
+        local h1, s1, v1 = a:ToHSV()
+        local h2, s2, v2 = b:ToHSV()
+        return Color3.fromHSV((h1 + ((h2 - h1 + 0.5) % 1 - 0.5) * k) % 1, s1 + (s2 - s1) * k, v1 + (v2 - v1) * k)
+    end
+    local function CloudMap()
+        if Made.mask ~= nil then return Made.mask end
+        Made.mask = false
+        pcall(function()
+            local path = DIR .. "/clouds.bin"
+            if not isfile(path) then
+                local data = game:HttpGet(Cx.repo .. "clouds.bin")
+                if #data == 192 * 192 then writefile(path, data) end
+            end
+            local data = readfile(path)
+            if #data == 192 * 192 then Made.mask = buffer.fromstring(data) end
+        end)
+        return Made.mask
+    end
+    local function PaintSky(up, low)
+        local function Stop(e, k, light)
+            local c = Blend(low, up, k)
+            return { e, c.R * 255 * light, c.G * 255 * light, c.B * 255 * light }
+        end
+        local lut = MakeLut({
+            Stop(-90, 0, 0.5), Stop(-8, 0, 0.82), Stop(0, 0, 1), Stop(6, 0.08, 1),
+            Stop(16, 0.35, 1), Stop(32, 0.68, 1), Stop(58, 1, 1), Stop(90, 1, 0.82),
+        })
+        local cc = low:Lerp(WHITE, 0.35)
+        local cloud = { [0] = cc.R * 255, [1] = cc.G * 255, [2] = cc.B * 255 }
+        local mask = CloudMap()
+        Made.count += 1
+        local files, ids = {}, {}
+        for i, f in ipairs({ { "side", 192, 0 }, { "up", 64, 1 }, { "down", 64, -1 } }) do
+            local path = DIR .. "/cache/wheel_" .. math.floor(tick()) .. "_" .. Made.count .. "_" .. f[1] .. ".png"
+            writefile(path, PaintFace(f[2], f[3], lut, f[3] == 0 and mask or nil, cloud))
+            files[i], ids[i] = path, getcustomasset(path)
+            task.wait()
+        end
+        pcall(function() game:GetService("ContentProvider"):PreloadAsync(ids) end)
+        Made.face = {
+            SkyboxFt = ids[1], SkyboxBk = ids[1], SkyboxLf = ids[1], SkyboxRt = ids[1], SkyboxUp = ids[2], SkyboxDn = ids[3],
+        }
+        Made.haze = low
+        for _, path in ipairs(Made.files or {}) do pcall(function() delfile(path) end) end
+        Made.files = files
+    end
+    local function WheelSky(up, low)
+        local key = up:ToHex() .. low:ToHex()
+        if Made.key == key then return end
+        if Made.want ~= key then
+            Made.want, Made.at = key, os.clock() + 0.2
+            task.delay(0.22, function() Apply() end)
+        end
+        if Made.busy or os.clock() < Made.at then return end
+        Made.busy = true
+        task.spawn(function()
+            local ok, err = pcall(PaintSky, up, low)
+            Made.key, Made.busy = key, false
+            if not ok then warn("[TokiMeki] sky wheel: " .. tostring(err)) end
+            Apply()
+        end)
+    end
+
+    function Apply()
         if not S.Shaders then return end
         local cam = workspace.CurrentCamera
         if not cam then return end
@@ -3245,7 +4519,6 @@ do
             for _, k in ipairs(EFFECTS) do
                 if fx[k] then pcall(function() fx[k]:Destroy() end) fx[k] = nil end
             end
-            baseExposure = baseExposure or Lighting.ExposureCompensation
             fx.cc = New("ColorCorrectionEffect", { Name = "CherryFx", Parent = cam })
             fx.bloom = New("BloomEffect", { Name = "CherryFx", Size = 24, Parent = cam })
             fx.rays = New("SunRaysEffect", { Name = "CherryFx", Spread = 0.8, Parent = cam })
@@ -3254,94 +4527,117 @@ do
                 Name = "CherryFx", FocusDistance = 25, InFocusRadius = 40, NearIntensity = 0, Parent = cam,
             })
         end
-        local m = FX.strength or 1
-        Lighting.ExposureCompensation = baseExposure + FX.exposure * m
-        fx.cc.Brightness = FX.brightness * m
-        fx.cc.Contrast = FX.contrast * m
-        fx.cc.Saturation = math.max(FX.saturation * m, -1)
-        local glow = math.clamp(FX.glow * m, 0, 1)
-        local tint = Tint(math.clamp(FX.warmth * m, -1, 1))
-        local wash = WHITE:Lerp(Color3.fromHSV((FX.tinthue % 360) / 360, 0.45, 1), math.clamp(FX.tint * m, 0, 1))
-        fx.cc.TintColor = Color3.new(tint.R * wash.R, tint.G * wash.G, tint.B * wash.B)
-        fx.bloom.Intensity = FX.bloom * m
-        fx.bloom.Threshold = math.max(1.5 - FX.bloom * m * 0.6, 0.6) -- only bright things glow, not every white wall
-        fx.rays.Intensity = FX.sunrays * m
-        fx.blur.Size = FX.blur * m
-        fx.dof.FarIntensity = math.clamp(FX.depth * m, 0, 1)
-        fx.dof.Enabled = FX.depth * m > 0
-        fx.bloom.Enabled = FX.bloom * m > 0
-        fx.rays.Enabled = FX.sunrays * m > 0
-        fx.blur.Enabled = FX.blur * m > 0
-        fx.cc.Enabled = FX.brightness ~= 0 or FX.contrast ~= 0 or FX.saturation ~= 0 or FX.warmth ~= 0
-            or FX.tint > 0
-        -- vignette + half tone are drawn over the screen, under cherry's window
-        if not fx.screen then
-            fx.screen = New("Frame", {
-                Name = "CherryFxScreen", BackgroundTransparency = 1,
-                Size = UDim2.fromScale(1, 1), ZIndex = 0, Active = false, Parent = GUI,
-            })
-            fx.edges = {}
-            local sides = {
-                { UDim2.new(1, 0, 0.35, 0), UDim2.fromScale(0, 0), 90 },
-                { UDim2.new(1, 0, 0.35, 0), UDim2.fromScale(0, 0.65), -90 },
-                { UDim2.new(0.3, 0, 1, 0), UDim2.fromScale(0, 0), 0 },
-                { UDim2.new(0.3, 0, 1, 0), UDim2.fromScale(0.7, 0), 180 },
-            }
-            for _, sd in ipairs(sides) do
-                local e = New("Frame", {
-                    BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0,
-                    Size = sd[1], Position = sd[2], ZIndex = 0, Parent = fx.screen,
-                })
-                local g = New("UIGradient", { Rotation = sd[3], Parent = e })
-                table.insert(fx.edges, { frame = e, grad = g })
+        local m = Cx.fxBypass and 0 or V.strength or 1 -- bypass: COMPARE is held down
+        local liftm, gammam, gainm, offm = V.liftm * m, V.gammam * m, V.gainm * m, V.offm * m
+        local mid, off = math.clamp(V.mid * m, 0, 1), math.clamp(V.off * m, 0, 1)
+        local expo = V.exposure * m + gammam * 0.9
+        Own(Lighting, "ExposureCompensation", expo, function(b) return b + expo end)
+        fx.cc.Brightness = V.brightness * m + offm * 0.25 + gainm * 0.04
+        fx.cc.Contrast = V.contrast * m + gainm * 0.35 - liftm * 0.15 - gammam * 0.1
+        fx.cc.Saturation = math.max(V.saturation * m, -1)
+        local glow, glowb = math.clamp(V.glow * m, 0, 1), math.clamp(V.glowb * m, 0, 1)
+        local tint = Tint(math.clamp(V.warmth * m, -1, 1))
+        local wash = WHITE:Lerp(Color3.fromHSV((V.tinthue % 360) / 360, 0.45, 1), math.clamp(V.tint * m, 0, 1))
+        local midc = Color3.fromHSV((V.midhue % 360) / 360, 0.75, 1)
+        local offc = Color3.fromHSV((V.offhue % 360) / 360, 0.75, 1)
+        local wash2, wash3 = WHITE:Lerp(midc, mid * 0.3), WHITE:Lerp(offc, off * 0.45)
+        fx.cc.TintColor = Color3.new(
+            tint.R * wash.R * wash2.R * wash3.R, tint.G * wash.G * wash2.G * wash3.G, tint.B * wash.B * wash2.B * wash3.B)
+        fx.bloom.Intensity = V.bloom * m
+        fx.bloom.Threshold = math.max(1.5 - V.bloom * m * 0.6, 0.6) -- only bright things glow, not every white wall
+        fx.rays.Intensity = V.sunrays * m
+        fx.blur.Size = V.blur * m
+        fx.dof.FarIntensity = math.clamp(V.depth * m, 0, 1)
+        fx.dof.Enabled = V.depth * m > 0
+        fx.bloom.Enabled = V.bloom * m > 0
+        fx.rays.Enabled = V.sunrays * m > 0
+        fx.blur.Enabled = V.blur * m > 0
+        fx.cc.Enabled = V.brightness ~= 0 or V.contrast ~= 0 or V.saturation ~= 0 or V.warmth ~= 0
+            or V.tint + V.mid + V.off > 0 or liftm ~= 0 or gammam ~= 0 or gainm ~= 0 or offm ~= 0
+        local picked = not Cx.fxBypass and SKIES[FX.sky]
+        local dim = picked and picked.face and picked.dim or 1
+        Own(Lighting, "Brightness", dim ~= 1 and 1 or V.sun * m, function(b) return math.max(b * dim * (1 + V.sun * m), 0) end)
+        -- SHADOWS: the light that fills the dark areas takes the color
+        local lift = math.clamp(V.shadow * m, 0, 1)
+        local base = not Cx.fxBypass and SKIES[FX.sky] or nil -- the painted sky you picked
+        local sky = base
+        local low
+        if glow + glowb > 0 then
+            -- the wheels color that sky, or a plain blue one; brightness stays close to it, so night stays night
+            local up = base and base.up or Color3.fromRGB(92, 146, 216)
+            low = base and base.low or Color3.fromRGB(206, 226, 244)
+            local _, _, v1 = up:ToHSV()
+            local _, _, v2 = low:ToHSV()
+            up = Blend(up, Color3.fromHSV((V.glowtop % 360) / 360, 0.6, 0.35 + v1 * 0.6), glow)
+            low = Blend(low, Color3.fromHSV((V.glowlow % 360) / 360, 0.5, 0.4 + v2 * 0.6), glowb)
+            WheelSky(up, low)
+            if Made.face then
+                sky = base and table.clone(base) or {}
+                sky.face, sky.haze = Made.face, Made.haze
             end
-            -- sky glow: the top color fades into the bottom color (colors set below)
-            fx.sky = New("Frame", {
-                BackgroundColor3 = WHITE, BorderSizePixel = 0,
-                Size = UDim2.fromScale(1, 1), ZIndex = 0, Parent = fx.screen,
-            })
-            fx.skyFade = New("UIGradient", { Rotation = 90, Parent = fx.sky })
-            fx.dots = New("ImageLabel", {
-                Image = A.halftone, ImageColor3 = Color3.new(0, 0, 0),
-                ScaleType = Enum.ScaleType.Tile, TileSize = UDim2.fromOffset(10, 10),
-                BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 0,
-                Parent = fx.screen,
-            })
+        else
+            Made.face, Made.key, Made.want = nil, nil, nil
         end
-        local v = math.clamp(FX.vignette * m, 0, 1)
-        for _, e in ipairs(fx.edges) do
-            e.frame.Visible = v > 0
-            e.grad.Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 1 - v * 0.85),
-                NumberSequenceKeypoint.new(1, 1),
-            })
+        if sky and not sky.face then
+            LoadSky(base)
+            sky = nil
         end
-        fx.sky.Visible = glow > 0
-        local h1, h2 = FX.glowtop % 360, FX.glowlow % 360
-        local turn = (h2 - h1 + 180) % 360 - 180 -- the short way around the color wheel
-        fx.skyFade.Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Color3.fromHSV(h1 / 360, 0.62, 0.72)),
-            ColorSequenceKeypoint.new(0.55, Color3.fromHSV(((h1 + turn * 0.8) % 360) / 360, 0.55, 0.92)),
-            ColorSequenceKeypoint.new(1, Color3.fromHSV(h2 / 360, 0.5, 1)),
+        local on = sky and 1 or 0
+        Clock(sky and sky.clock)
+        Matte(sky ~= nil)
+        Own(Lighting, "EnvironmentSpecularScale", on, function() return 0 end)
+        local space = sky and sky.space and 1 or 0
+        local box = MapObject("Sky", "box", sky ~= nil, {})
+        if box then
+            for _, face in ipairs({ "SkyboxFt", "SkyboxBk", "SkyboxLf", "SkyboxRt", "SkyboxUp", "SkyboxDn" }) do
+                Own(box, face, on, function() return sky.face[face] end)
+            end
+            Own(box, "CelestialBodiesShown", space, function() return false end) -- these bring their own moons and stars
+            Own(box, "StarCount", space, function() return 0 end)
+        end
+        MoveSky(sky)
+        local function Fill(b, light)
+            if light then b = b:Lerp(light, 0.85) end
+            local _, _, bright = b:ToHSV()
+            local v = math.max(bright, 0.4)
+            local c = b:Lerp(Color3.fromHSV((V.shadowhue % 360) / 360, 0.75, v), lift * 0.7)
+            c = c:Lerp(Color3.new(midc.R * v, midc.G * v, midc.B * v), mid * 0.25)
+            c = c:Lerp(Color3.new(offc.R * v, offc.G * v, offc.B * v), off * 0.3)
+            return c:Lerp(liftm > 0 and WHITE or Color3.new(), math.min(math.abs(liftm) * 0.5, 1)) -- LIFT master
+        end
+        local dark = lift + mid + off + math.abs(liftm)
+        Own(Lighting, "Ambient", dark + on, function(b) return Fill(b, sky and sky.amb) end)
+        Own(Lighting, "OutdoorAmbient", dark + on, function(b) return Fill(b, sky and sky.out) end)
+        Own(Lighting, "ColorShift_Top", on + mid, function(b) -- sunlit surfaces pick up the horizon and GAMMA
+            return (sky and sky.top or b):Lerp(low or b, glowb * 0.25):Lerp(midc, mid * 0.3)
+        end)
+        local haze = math.clamp(V.haze * m, 0, 1)
+        -- ours starts as pale sky blue: Roblox's default brown showed as a grey band past the map's edge
+        local pale = Color3.fromRGB(190, 216, 245)
+        local air = MapObject("Atmosphere", "air", haze + on > 0, {
+            Density = 0, Offset = 0, Haze = 0, Glare = 0, Color = pale, Decay = pale,
         })
-        fx.skyFade.Transparency = NumberSequence.new({ -- strongest in the sky, light near the ground
-            NumberSequenceKeypoint.new(0, 1 - glow * 0.38),
-            NumberSequenceKeypoint.new(0.55, 1 - glow * 0.4),
-            NumberSequenceKeypoint.new(1, 1 - glow * 0.1),
-        })
-        fx.dots.Visible = FX.halftone * m > 0 and A.halftone ~= ""
-        fx.dots.ImageTransparency = 1 - math.clamp(FX.halftone * m, 0, 1) * 0.55
+        if air then
+            -- a thin haze ends in a hard line above the horizon, so it gets wide quickly
+            local ramp = math.min(haze / 0.1, 1)
+            Own(air, "Color", on, function() return sky.haze end)
+            Own(air, "Decay", on, function() return sky.haze end)
+            -- under a painted sky the air stays thin, or it would cover the picture
+            Own(air, "Density", haze + on, function(b) return math.max(sky and (sky.space and 0.03 or 0.22) or b, ramp * 0.16 + haze * 0.35) end)
+            Own(air, "Haze", haze + on, function(b) return math.max(sky and (sky.space and 0 or 0.35) or b, ramp * 0.8 + haze * 2) end)
+            Own(air, "Glare", on, function() return sky.space and 0 or 0.2 end)
+        end
     end
 
     local function Off()
+        MoveSky(nil)
+        GiveBack()
+        Clock(nil)
+        Matte(false)
         for k, o in pairs(fx) do
             if typeof(o) == "Instance" then o:Destroy() end
         end
         table.clear(fx)
-        if baseExposure then
-            Lighting.ExposureCompensation = baseExposure
-            baseExposure = nil
-        end
     end
     env.CherryLoader_Shaders = function(on)
         if on then Apply() else Off() end
@@ -3366,6 +4662,8 @@ do
         task.delay(1, function()
             if my ~= saveToken then return end
             local snap = table.clone(FX)
+            snap.skyname = SKIES[FX.sky] and SKIES[FX.sky].name
+            snap.still = S.SkyMove and 0 or 1
             snap.on = S.Shaders and 1 or 0 -- comes back on by itself next time
             WriteJSON("shaders.json", snap)
         end)
@@ -3376,9 +4674,46 @@ do
         Apply()
     end
 
-    local function MarkPreset(chosen)
+    local fadeId = 0
+    local AMOUNT = { shadowhue = "shadow", tinthue = "tint", midhue = "mid", offhue = "off", glowtop = "glow", glowlow = "glowb" }
+    local function Snap() -- show the values as they are, no fade
+        fadeId += 1
+        for k, v in pairs(FX) do V[k] = v end
+    end
+    local function Fade()
+        fadeId += 1
+        local my, from, t0 = fadeId, table.clone(V), os.clock()
+        task.spawn(function()
+            while Alive and my == fadeId do
+                local a = math.min((os.clock() - t0) / 0.35, 1)
+                local e = 1 - (1 - a) ^ 3
+                for k, to in pairs(FX) do
+                    local amount = AMOUNT[k]
+                    if not amount then
+                        V[k] = from[k] + (to - from[k]) * e
+                    elseif from[amount] <= 0 then
+                        V[k] = to -- wasn't visible: start on the new color
+                    elseif FX[amount] > 0 then -- the short way around the color wheel
+                        V[k] = from[k] + ((to - from[k] + 180) % 360 - 180) * e
+                    end
+                end
+                Apply()
+                if a >= 1 then Snap() return end
+                task.wait()
+            end
+        end)
+    end
+
+    -- undo: the last 30 steps
+    local undo = {}
+    local function Remember()
+        table.insert(undo, table.clone(FX))
+        if #undo > 30 then table.remove(undo, 1) end
+    end
+
+    local function MarkPreset() -- light up the sky that's on
         for _, t in ipairs(presetTiles) do
-            if chosen and t.preset == chosen then
+            if (t.preset.v.sky or 0) == FX.sky then
                 TileColor(t.tile, C.Hot, C.White)
             else
                 TileColor(t.tile, C.Ink2, C.Ink)
@@ -3386,33 +4721,27 @@ do
         end
     end
 
-    -- seven looks, kept soft: the mood comes from the light, not from heavy saturation.
-    -- Anything a look doesn't list stays at its resting value.
-    local PRESETS = {
-        { name = "normal", v = {} },
-        { name = "vivid", v = { saturation = 0.15, contrast = 0.1, bloom = 0.15 } },
-        { name = "noir", v = { saturation = -1, contrast = 0.25, vignette = 0.35, bloom = 0.15 } },
-        { name = "sunset", v = { warmth = 0.35, saturation = 0.04, contrast = 0.08, bloom = 0.3, sunrays = 0.08,
-            vignette = 0.06, glow = 1, glowtop = 285, glowlow = 30 } },
-        { name = "miami", v = { tint = 0.3, tinthue = 325, saturation = 0.06, contrast = 0.12, bloom = 0.35, sunrays = 0.05,
-            vignette = 0.08, glow = 1, glowtop = 272, glowlow = 340 } },
-        { name = "frost", v = { warmth = -0.25, saturation = -0.22, contrast = 0.06, brightness = 0.02, bloom = 0.25,
-            glow = 0.35, glowtop = 215, glowlow = 190 } },
-        { name = "retro", v = { warmth = 0.35, saturation = -0.25, contrast = -0.06, brightness = 0.02,
-            vignette = 0.2, glow = 0.4, glowtop = 25, glowlow = 45 } },
-    }
+    -- one tile per sky; picking one also sets the picture settings that go with it
+    local PRESETS = { { name = "game sky", v = {} } }
+    for i, sky in ipairs(SKIES) do
+        sky.look.sky = i
+        table.insert(PRESETS, { name = sky.name, v = sky.look })
+    end
 
     local function UsePreset(p)
+        Remember()
+        local sky = SKIES[p.v.sky]
+        if sky and sky.failed then sky.failed, sky.loading = nil, nil end -- try again
         for k in pairs(FX) do
             if k ~= "strength" then FX[k] = p.v[k] or BASE[k] end
         end
-        if p.v.strength then FX.strength = p.v.strength end -- your own saved looks keep theirs
-        if not p.v.strength and (FX.strength < 1 or p == PRESETS[1]) then FX.strength = 1 end -- always visible; reset resets it too
+        FX.strength = 1
         for _, draw in pairs(redraw) do draw() end
+        Fade()
         TurnOn()
-        MarkPreset(p)
+        MarkPreset()
         SaveSoon()
-        Notify(p.name .. " filter")
+        Notify(p.name)
     end
 
     Section(page, "filter")
@@ -3420,11 +4749,16 @@ do
         if on then Apply() else Off() end
         SaveSoon()
     end)
+    ToggleRow(page, "moving sky", "clouds float, stars twinkle", "SkyMove", function()
+        if S.Shaders then Apply() end
+        SaveSoon()
+    end)
+    if type(stored) == "table" and stored.still == 1 then SetToggle("SkyMove", false) end
     if type(stored) == "table" and stored.on == 1 then
         task.defer(function() if Alive then TurnOn() end end)
     end
 
-    Section(page, "presets")
+    Section(page, "sky")
     local grid = New("Frame", {
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, 0),
@@ -3443,253 +4777,323 @@ do
         local tile = Tile(grid, string.upper(p.name), 132, false)
         tile.LayoutOrder = i
         tile.MouseButton1Click:Connect(function() UsePreset(p) end)
+        tile.MouseEnter:Connect(function() -- a head start while you're about to click
+            if p.v.sky then LoadSky(SKIES[p.v.sky]) end
+        end)
         DepthShape(tile)
         table.insert(presetTiles, { tile = tile, preset = p })
     end
-    do
-        local saved = ReadJSON("myfilters.json", {})
-        if type(saved) ~= "table" then saved = {} end
-        local saving = false
-        Section(page, "my filters")
-        local saveRow = ButtonRow(page, "save my filter", "press save, then pick a slot", "SAVE", function() end)
-        local saveBtn = saveRow:FindFirstChildOfClass("TextButton")
-        local function SetSaving(on)
-            saving = on
-            saveBtn.Text = on and "CANCEL" or "SAVE"
-        end
-        saveBtn.MouseButton1Click:Connect(function()
-            SetSaving(not saving)
-            if saving then Notify("pick a slot") end
+    MarkPreset()
+
+    -- several controls can show the same value (both numbers of a wheel move one puck)
+    local function OnRedraw(key, fn)
+        local before = redraw[key]
+        redraw[key] = before and function() before() fn() end or fn
+    end
+    local queued = false
+    local function Changed(key)
+        if redraw[key] then redraw[key]() end
+        Snap()
+        SaveSoon()
+        if not S.Shaders then TurnOn() return end
+        if queued then return end -- while dragging: once per frame is enough
+        queued = true
+        task.spawn(function()
+            task.wait()
+            queued = false
+            if S.Shaders then Apply() end
         end)
-        local slots = New("Frame", {
-            BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = page.Next(), Parent = page.Frame,
-        }, {
-            New("UIGridLayout", {
-                CellSize = UDim2.fromOffset(132, 30), CellPadding = UDim2.fromOffset(10, 10),
-                SortOrder = Enum.SortOrder.LayoutOrder,
-            }),
-            New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 6) }),
+    end
+
+    -- COLOR GRADE: laid out like the Primaries in DaVinci Resolve. Drag anywhere on a wheel and its
+    -- cross follows (direction = color, distance = how much); drag any number left and right.
+    -- Double-click a wheel or number = back to normal.
+    Section(page, "color grade")
+    do
+        local panel = New("Frame", {
+            BackgroundColor3 = Color3.fromRGB(27, 22, 30), BorderSizePixel = 0,
+            Size = UDim2.new(1, -4, 0, 326), LayoutOrder = page.Next(), Parent = page.Frame,
+        }, { New("UIStroke", { Color = C.Ink, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }) })
+        local BOX, LINE, GREY = Color3.fromRGB(12, 9, 14), Color3.fromRGB(74, 60, 80), Color3.fromRGB(196, 182, 204)
+        New("Frame", { -- pink line under the title bar
+            BackgroundColor3 = C.Hot, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2), Position = UDim2.fromOffset(0, 40), Parent = panel,
         })
-        for i = 1, 3 do
-            local id = tostring(i)
-            local mine = { name = "my " .. id, v = {} }
-            local filled = type(saved[id]) == "table"
-            if filled then
-                for k in pairs(FX) do
-                    if type(saved[id][k]) == "number" then mine.v[k] = saved[id][k] end
-                end
+        -- two pages of wheels: the four primaries, and the sky's
+        local views, tabs = {}, {}
+        local function Open(i)
+            for k, v in ipairs(views) do
+                v.Visible = k == i
+                TileColor(tabs[k], k == i and C.Hot or C.Blush, k == i and C.White or C.Ink)
             end
-            local tile = Tile(slots, filled and "MY " .. id or id .. " · EMPTY", 132, false)
-            tile.LayoutOrder = i
-            DepthShape(tile)
-            local entry = { tile = tile, preset = filled and mine or nil }
-            table.insert(presetTiles, entry)
-            tile.MouseButton1Click:Connect(function()
-                if saving then
-                    SetSaving(false)
-                    mine.v = table.clone(FX)
-                    saved[id] = mine.v
-                    filled, entry.preset = true, mine
-                    tile.Text = "MY " .. id
-                    WriteJSON("myfilters.json", saved)
-                    MarkPreset(mine)
-                    Notify("saved to my " .. id)
-                elseif filled then
-                    UsePreset(mine)
-                else
-                    Notify("empty · press save first")
+        end
+        for i, tab in ipairs({ { "PRIMARIES", 7, 90 }, { "SKY", 103, 48 } }) do
+            views[i] = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = panel })
+            tabs[i] = Tile(panel, tab[1], tab[3], false)
+            tabs[i].Position, tabs[i].ZIndex = UDim2.fromOffset(tab[2], 6), 2
+            tabs[i].MouseButton1Click:Connect(function() Open(i) end)
+        end
+        Open(1)
+
+        -- a press-and-drag surface: down(), move(total dx, total dy), double()
+        local function Drag(surface, down, move, double)
+            local start, last, moved = nil, 0, false
+            surface.InputBegan:Connect(function(input)
+                if not IsPress(input) then return end
+                if tick() - last < 0.3 then
+                    last = 0
+                    Remember()
+                    double()
+                    return
+                end
+                last = tick()
+                start, moved = input.Position, false
+                page.Frame.ScrollingEnabled = false
+                down()
+            end)
+            Bind(UIS.InputChanged, function(input)
+                if start and (input.UserInputType == Enum.UserInputType.MouseMovement
+                    or input.UserInputType == Enum.UserInputType.Touch) then
+                    local scale = math.max(FitScale.Scale, 0.01)
+                    if not moved then -- a plain click changes nothing
+                        if (input.Position - start).Magnitude < 3 then return end
+                        moved = true
+                        Remember()
+                    end
+                    move((input.Position.X - start.X) / scale, (input.Position.Y - start.Y) / scale)
+                end
+            end)
+            Bind(UIS.InputEnded, function(input)
+                if start and IsPress(input) then
+                    start = nil
+                    page.Frame.ScrollingEnabled = true
                 end
             end)
         end
-    end
-    do -- light up the preset that matches the saved sliders
-        local match
-        for _, p in ipairs(PRESETS) do
-            local same = true
-            for k, v in pairs(FX) do
-                if k ~= "strength" and math.abs(v - (p.v[k] or BASE[k])) > 0.001 then same = false break end
+
+        local function SmallButton(text, x, width, primary)
+            local b = Tile(panel, text, width, primary)
+            b.AnchorPoint = Vector2.new(1, 0)
+            b.Position = UDim2.new(1, x, 0, 6)
+            b.ZIndex = 2
+            return b
+        end
+        -- hold COMPARE to see the game without the grade
+        local compare = SmallButton("HOLD COMPARE", -72, 116)
+        local function Bypass(on)
+            if (Cx.fxBypass or false) == on then return end
+            Cx.fxBypass = on
+            TileColor(compare, on and C.Hot or C.Blush, on and C.White or C.Ink)
+            if S.Shaders then Apply() end
+        end
+        compare.InputBegan:Connect(function(input) if IsPress(input) then Bypass(true) end end)
+        Bind(UIS.InputEnded, function(input) if IsPress(input) then Bypass(false) end end)
+
+        local RED0, REACH = 104, 36 -- red sits near the top, like on a vectorscope; travel in pixels
+        local function Number(parent, size, place, color) -- a dark value box you drag left and right
+            local b = New("TextButton", {
+                Text = "", Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = C.White, AutoButtonColor = false,
+                BackgroundColor3 = BOX, BorderSizePixel = 0, Size = size, Position = place, ZIndex = 2, Parent = parent,
+            }, { New("UIStroke", { Color = LINE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }) })
+            if color then
+                New("Frame", {
+                    BackgroundColor3 = color, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2),
+                    Position = UDim2.new(0, 0, 1, -2), ZIndex = 3, Parent = b,
+                })
             end
-            if same then match = p end
+            return b
         end
-        MarkPreset(match)
-    end
-
-    -- a slider row: press anywhere on the right half of the row and drag.
-    -- The page stops scrolling while you drag, values snap to a clean step,
-    -- signed sliders show a mark at zero, and a double-click puts it back to default.
-    local function Slider(name, key, min, max, fmt, step, default)
-        step = step or 0.01
-        default = default or BASE[key] or 0
-        local rainbow = max == 360 -- a color slider: the track shows the colors themselves
-        local row = New("Frame", {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 52),
-            LayoutOrder = page.Next(),
-            Parent = page.Frame,
-        })
-        DepthShape(row)
-        Shape(row, C.Ink2)
-        local _, valueText = RowText(row, name, "", 230)
-        local track = New("Frame", {
-            BackgroundColor3 = C.White,
-            BorderSizePixel = 0,
-            AnchorPoint = Vector2.new(1, 0.5),
-            Size = UDim2.fromOffset(190, 8),
-            Position = UDim2.new(1, -34, 0.5, 0),
-            ZIndex = 2,
-            Parent = row,
-        }, { New("UIStroke", { Color = C.Ink, Thickness = 1.5 }) })
-        local fill = New("Frame", {
-            BackgroundColor3 = C.Hot,
-            BorderSizePixel = 0,
-            ZIndex = 3,
-            Parent = track,
-        })
-        if rainbow then
-            fill.Visible = false
-            local keys = {}
-            for i = 0, 6 do table.insert(keys, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV((i / 6) % 1, 0.7, 1))) end
-            New("UIGradient", { Color = ColorSequence.new(keys), Parent = track })
-        end
-        local zeroA = math.clamp((0 - min) / (max - min), 0, 1)
-        if min < 0 and max > 0 then
-            New("Frame", { -- the zero mark
-                BackgroundColor3 = C.Ink, BorderSizePixel = 0,
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Size = UDim2.fromOffset(2, 16), Position = UDim2.fromScale(zeroA, 0.5),
-                ZIndex = 3, Parent = track,
+        -- page, place, name, then the settings: amount, hue, master
+        local WHEELS = {
+            { 1, 0, "LIFT", "shadow", "shadowhue", "liftm" }, { 1, 1, "GAMMA", "mid", "midhue", "gammam" },
+            { 1, 2, "GAIN", "tint", "tinthue", "gainm" }, { 1, 3, "OFFSET", "off", "offhue", "offm" },
+            { 2, 1, "SKY", "glow", "glowtop" }, { 2, 2, "HORIZON", "glowb", "glowlow" },
+        }
+        for _, w in ipairs(WHEELS) do
+            local amount, hue, master = w[4], w[5], w[6]
+            local cell = New("Frame", {
+                BackgroundTransparency = 1, Size = UDim2.new(0.25, 0, 0, 168),
+                Position = UDim2.new(w[2] * 0.25, 0, 0, 46), ZIndex = 2, Parent = views[w[1]],
             })
-        end
-        local knob = New("Frame", {
-            BackgroundColor3 = C.Plum,
-            BorderSizePixel = 0,
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Size = UDim2.fromOffset(16, 26),
-            Position = UDim2.fromScale(0, 0.5),
-            ZIndex = 4,
-            Parent = track,
-        }, { New("UIStroke", { Color = C.Hot, Thickness = 2 }) })
-        -- big invisible hit area over the slider side of the row
-        local hit = New("TextButton", {
-            Text = "",
-            AutoButtonColor = false,
-            BackgroundTransparency = 1,
-            AnchorPoint = Vector2.new(1, 0),
-            Size = UDim2.new(0, 230, 1, 0),
-            Position = UDim2.new(1, -10, 0, 0),
-            ZIndex = 5,
-            Parent = row,
-        })
+            Label({
+                Text = w[3], TextColor3 = C.White, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Center,
+                Size = UDim2.new(1, 0, 0, 16), ZIndex = 3, Parent = cell,
+            }, F.Display)
+            local reset = New("ImageButton", {
+                Image = A.reset, ImageColor3 = GREY, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0),
+                Size = UDim2.fromOffset(15, 15), Position = UDim2.new(1, -6, 0, 0), ZIndex = 4, Parent = cell,
+            })
+            reset.MouseEnter:Connect(function() reset.ImageColor3 = C.Hot end)
+            reset.MouseLeave:Connect(function() reset.ImageColor3 = GREY end)
+            local disc = New("ImageButton", {
+                Image = A.wheel, BackgroundColor3 = BOX,
+                BackgroundTransparency = A.wheel ~= "" and 1 or 0, AutoButtonColor = false,
+                AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.fromOffset(98, 98),
+                Position = UDim2.new(0.5, 0, 0, 22), ZIndex = 2, Parent = cell,
+            }, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+            local puck = New("Frame", { -- a white cross marks the color you picked
+                BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(13, 13), ZIndex = 4, Parent = disc,
+            })
+            for _, size in ipairs({ UDim2.new(1, 0, 0, 3), UDim2.new(0, 3, 1, 0) }) do
+                New("Frame", {
+                    BackgroundColor3 = C.White, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.fromScale(0.5, 0.5), Size = size, ZIndex = 4, Parent = puck,
+                })
+            end
+            local tick_ = master and New("Frame", { -- runs around the ring with the master value
+                BackgroundColor3 = C.Hot, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
+                Size = UDim2.fromOffset(4, 9), ZIndex = 4, Parent = disc,
+            }, { New("UIStroke", { Color = C.White, Thickness = 1 }) })
+            local rgbs = {}
+            for i, color in ipairs({ Color3.fromRGB(255, 72, 72), Color3.fromRGB(80, 220, 96), Color3.fromRGB(84, 132, 255) }) do
+                rgbs[i] = Number(cell, UDim2.new(1 / 3, -6, 0, 18), UDim2.new((i - 1) / 3, 3, 0, 126), color)
+            end
+            local mbox
+            if master then
+                Label({
+                    Text = "MASTER", TextColor3 = GREY, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right,
+                    Size = UDim2.new(0.5, -4, 0, 16), Position = UDim2.fromOffset(0, 149), ZIndex = 2, Parent = cell,
+                }, F.Bold)
+                mbox = Number(cell, UDim2.fromOffset(40, 16), UDim2.new(0.5, 4, 0, 149))
+            end
 
-        local function Draw()
-            local a = math.clamp((FX[key] - min) / (max - min), 0, 1)
-            -- fill grows out from zero on signed sliders, from the left on the rest
-            local from = (min < 0 and max > 0) and zeroA or 0
-            fill.Position = UDim2.fromScale(math.min(from, a), 0)
-            fill.Size = UDim2.fromScale(math.abs(a - from), 1)
-            knob.Position = UDim2.fromScale(a, 0.5)
-            valueText.Text = fmt(FX[key])
-        end
-        redraw[key] = Draw
+            -- red, green and blue are the same setting seen another way: puck direction + distance + master
+            local function Get()
+                local a, h, m = FX[amount], math.rad(FX[hue]), master and FX[master] or 0
+                return { a * math.cos(h) + m, a * math.cos(h - 2.0944) + m, a * math.cos(h + 2.0944) + m }
+            end
+            local function Set(v)
+                local x, y = (2 * v[1] - v[2] - v[3]) / 3, (v[2] - v[3]) / 1.7321
+                local r = math.min(math.sqrt(x * x + y * y), 1)
+                FX[amount] = r < 0.005 and 0 or r
+                if r >= 0.005 then FX[hue] = math.deg(math.atan2(y, x)) % 360 end
+                if master then FX[master] = math.clamp((v[1] + v[2] + v[3]) / 3, -1, 1) end
+                Changed(amount)
+            end
+            local function Clear()
+                FX[amount], FX[hue] = 0, BASE[hue]
+                if master then FX[master] = 0 end
+                Changed(amount)
+            end
+            local function Draw()
+                local a = math.rad(FX[hue] + RED0)
+                local r = FX[amount] * REACH
+                puck.Position = UDim2.new(0.5, math.cos(a) * r, 0.5, -math.sin(a) * r)
+                for i, v in ipairs(Get()) do rgbs[i].Text = string.format("%.2f", math.abs(v) < 0.005 and 0 or v) end
+                if master then
+                    mbox.Text = string.format("%.2f", FX[master])
+                    local turn = FX[master] * 150
+                    local b = math.rad(turn)
+                    tick_.Position = UDim2.new(0.5, math.sin(b) * 50, 0.5, -math.cos(b) * 50)
+                    tick_.Rotation = turn
+                end
+            end
+            OnRedraw(amount, Draw)
+            OnRedraw(hue, Draw)
+            if master then OnRedraw(master, Draw) end
 
-        local function Commit()
+            local x0, y0 = 0, 0
+            Drag(disc, function()
+                local a = math.rad(FX[hue] + RED0)
+                x0, y0 = math.cos(a) * FX[amount] * REACH, math.sin(a) * FX[amount] * REACH
+            end, function(dx, dy)
+                -- the puck moves a bit slower than your hand, for fine control
+                local x, y = x0 + dx * 0.6, y0 - dy * 0.6
+                local r = math.min(math.sqrt(x * x + y * y) / REACH, 1)
+                FX[amount] = r < 0.03 and 0 or r
+                if r >= 0.03 then FX[hue] = (math.deg(math.atan2(y, x)) - RED0) % 360 end
+                Changed(amount)
+            end, Clear)
+            for i, box in ipairs(rgbs) do
+                local from
+                Drag(box, function() from = Get() end, function(dx)
+                    local v = table.clone(from)
+                    v[i] = math.clamp(from[i] + dx / 150, -1, 1)
+                    Set(v)
+                end, Clear)
+            end
+            if master then
+                local from = 0
+                Drag(mbox, function() from = FX[master] end, function(dx)
+                    FX[master] = math.clamp(from + dx / 150, -1, 1)
+                    Changed(master)
+                end, function()
+                    FX[master] = 0
+                    Changed(master)
+                end)
+            end
+            reset.MouseButton1Click:Connect(function()
+                Remember()
+                Clear()
+            end)
             Draw()
-            MarkPreset(nil)
+        end
+
+        -- the number cards
+        local FIELDS = {
+            { "EXPOSURE", "exposure", -1, 1 }, { "BRIGHT", "brightness", -0.2, 0.2 }, { "CONTRAST", "contrast", -0.5, 1 },
+            { "SAT", "saturation", -1, 1 }, { "TEMP", "warmth", -1, 1 }, { "MIX", "strength", 0.5, 2 },
+            { "BLOOM", "bloom", 0, 1 }, { "RAYS", "sunrays", 0, 0.4 }, { "BLUR", "blur", 0, 8 },
+            { "DEPTH", "depth", 0, 1 }, { "HAZE", "haze", 0, 1 }, { "SUN", "sun", -1, 1 },
+        }
+        for i, f in ipairs(FIELDS) do
+            local key, min, max = f[2], f[3], f[4]
+            local cell = New("TextButton", {
+                Text = "", AutoButtonColor = false, BackgroundTransparency = 1,
+                Size = UDim2.new(1 / 6, -4, 0, 48),
+                Position = UDim2.new(((i - 1) % 6) / 6, 1, 0, i <= 6 and 220 or 272), ZIndex = 2, Parent = panel,
+            })
+            local card = New("Frame", {
+                BackgroundColor3 = BOX, BorderSizePixel = 0, Size = UDim2.new(1, -2, 1, 0), ZIndex = 1, Parent = cell,
+            })
+            local edge = New("UIStroke", { Color = LINE, Thickness = 1, Parent = card })
+            cell.MouseEnter:Connect(function() edge.Color = C.Hot end)
+            cell.MouseLeave:Connect(function() edge.Color = LINE end)
+            Label({
+                Text = f[1], TextColor3 = GREY, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center,
+                Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, 3), ZIndex = 2, Parent = cell,
+            }, F.Bold)
+            local value = Label({
+                Text = "", TextColor3 = C.White, TextSize = 18, TextXAlignment = Enum.TextXAlignment.Center,
+                Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 16), ZIndex = 2, Parent = cell,
+            }, F.Display)
+            local bar = New("Frame", {
+                BackgroundColor3 = LINE, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0),
+                Size = UDim2.new(1, -22, 0, 3), Position = UDim2.new(0.5, 0, 0, 38), ZIndex = 2, Parent = cell,
+            })
+            local mark = New("Frame", {
+                BackgroundColor3 = C.Hot, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
+                Size = UDim2.fromOffset(5, 10), ZIndex = 3, Parent = bar,
+            }, { New("UIStroke", { Color = C.Ink, Thickness = 1.5 }) })
+            local function Draw()
+                value.Text = string.format("%.2f", FX[key])
+                mark.Position = UDim2.fromScale(math.clamp((FX[key] - min) / (max - min), 0, 1), 0.5)
+            end
+            OnRedraw(key, Draw)
+            local v0 = 0
+            Drag(cell, function() v0 = FX[key] end, function(dx)
+                FX[key] = math.clamp(math.floor((v0 + dx / 220 * (max - min)) * 100 + 0.5) / 100, min, max)
+                Changed(key)
+            end, function()
+                FX[key] = BASE[key]
+                Changed(key)
+            end)
+            Draw()
+        end
+
+        SmallButton("UNDO", -192, 58).MouseButton1Click:Connect(function()
+            local was = table.remove(undo)
+            if not was then Notify("nothing to undo") return end
+            for k, v in pairs(was) do FX[k] = v end
+            for _, draw in pairs(redraw) do draw() end
+            Fade()
+            MarkPreset()
             TurnOn()
             SaveSoon()
-        end
-        local held = false
-        local function SetFrom(x)
-            local w = math.max(track.AbsoluteSize.X, 1)
-            local a = math.clamp((x - track.AbsolutePosition.X) / w, 0, 1)
-            local v = min + (max - min) * a
-            v = math.floor(v / step + 0.5) * step
-            -- a little pull towards zero so it's easy to land on
-            if min < 0 and max > 0 and math.abs(v) < (max - min) * 0.02 then v = 0 end
-            v = math.clamp(v, min, max)
-            if v ~= FX[key] then
-                FX[key] = v
-                Commit()
-            end
-        end
-        local lastPress = 0
-        hit.InputBegan:Connect(function(input)
-            if not IsPress(input) then return end
-            if tick() - lastPress < 0.3 then -- double-click: back to default
-                lastPress = 0
-                held = false
-                FX[key] = default
-                Commit()
-                return
-            end
-            lastPress = tick()
-            held = true
-            page.Frame.ScrollingEnabled = false
-            SetFrom(input.Position.X)
         end)
-        Bind(UIS.InputChanged, function(input)
-            if held and (input.UserInputType == Enum.UserInputType.MouseMovement
-                or input.UserInputType == Enum.UserInputType.Touch) then
-                SetFrom(input.Position.X)
-            end
-        end)
-        Bind(UIS.InputEnded, function(input)
-            if held and IsPress(input) then
-                held = false
-                page.Frame.ScrollingEnabled = true
-            end
-        end)
-        Draw()
+        SmallButton("RESET", -8, 60, true).MouseButton1Click:Connect(function() UsePreset(PRESETS[1]) end)
     end
-
-    local function Signed(v) return string.format("%+.2f", v) end
-    local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
-
-
-    local HUES = { "red", "orange", "yellow", "lime", "green", "mint", "cyan", "sky", "blue", "purple", "magenta", "pink" }
-    local function Hue(v) return HUES[math.floor((v % 360) / 30 + 0.5) % 12 + 1] end
-
-    Section(page, "adjust")
-    -- double-click any slider to put it back
-    Slider("strength", "strength", 0.5, 2, Percent, 0.05, 1)
-    Slider("exposure", "exposure", -1, 1, Signed, 0.05)
-    Slider("brightness", "brightness", -0.2, 0.2, Signed, 0.01)
-    Slider("contrast", "contrast", -0.5, 1, Signed, 0.02)
-    Slider("saturation", "saturation", -1, 1, Signed, 0.02)
-    Slider("warmth", "warmth", -1, 1, function(v)
-        return (v > 0 and "warm " or v < 0 and "cool " or "") .. Percent(math.abs(v))
-    end, 0.02)
-    Slider("bloom", "bloom", 0, 1, Percent, 0.02)
-    Slider("sun rays", "sunrays", 0, 0.4, function(v) return Percent(v / 0.4) end, 0.01)
-    Slider("blur", "blur", 0, 8, function(v) return string.format("%.1f", v) end, 0.1)
-    Slider("depth of field", "depth", 0, 1, Percent, 0.02)
-    Slider("vignette", "vignette", 0, 1, Percent, 0.02)
-    Slider("half tone", "halftone", 0, 1, Percent, 0.02)
-
-    Section(page, "colors")
-    Slider("sky glow", "glow", 0, 1, Percent, 0.02)
-    Slider("glow top", "glowtop", 0, 360, Hue, 5)
-    Slider("glow bottom", "glowlow", 0, 360, Hue, 5)
-    Slider("tint", "tint", 0, 1, Percent, 0.02)
-    Slider("tint color", "tinthue", 0, 360, Hue, 5)
-
-    ButtonRow(page, "reset", "all sliders to normal", "RESET", function()
-        UsePreset(PRESETS[1])
-    end)
 end
-
--- world: time of day (only on your screen)
-do
-    local Lighting = game:GetService("Lighting")
-    Section(Pages.misc, "world")
-    ButtonRow(Pages.misc, "day", "time to 2 pm", "DAY", function()
-        Lighting.ClockTime = 14
-    end)
-    ButtonRow(Pages.misc, "night", "time to 7 pm", "NIGHT", function()
-        Lighting.ClockTime = 19
-    end)
-end
+Cx.BuildShaders()
 
 ------------------------------------------------------------
 -- FPS SAVER, SERVER HOP
@@ -4330,8 +5734,12 @@ local function RefreshList()
         if plr ~= Player then table.insert(list, plr) end
     end
     table.sort(list, function(a, b) return a.DisplayName:lower() < b.DisplayName:lower() end)
-    local shown = 0
+    local shown, built = 0, 0
     for i, plr in ipairs(list) do
+        if not Rows[plr] then
+            built += 1
+            if built % 5 == 0 then task.wait() end -- full servers: don't build 40 rows in one frame
+        end
         local row = Rows[plr] or MakeRow(plr)
         row.LayoutOrder = i
         local dn, un = string.lower(plr.DisplayName), string.lower(plr.Name)
@@ -4403,7 +5811,7 @@ local CountLabel = Label({
 }, F.Bold)
 local AllChip = Tile(Bar, "ALL", 46, true)
 AllChip.LayoutOrder = 1
-local FavChip = Tile(Bar, "FAVS", 54, false)
+local FavChip = Tile(Bar, "FAVS", 56, false)
 FavChip.LayoutOrder = 2
 local StopBtn = Tile(Bar, "STOP", 54, false)
 StopBtn.LayoutOrder = 3
@@ -4613,20 +6021,18 @@ local EmoteScroll = New("ScrollingFrame", {
     ScrollingDirection = Enum.ScrollingDirection.Y,
     Parent = EmotesFrame,
 }, {
-    New("UIGridLayout", {
-        CellSize = UDim2.new(1 / COLS, -6, 0, TILE_H),
-        CellPadding = UDim2.fromOffset(6, 6),
-        SortOrder = Enum.SortOrder.LayoutOrder,
-    }),
+    -- as tall as the whole list, so the scroll bar is right even though only the
+    -- tiles on screen exist
+    New("Frame", { Name = "Spacer", BackgroundTransparency = 1, Size = UDim2.fromOffset(1, 0) }),
     New("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 16) }),
 })
 
 -- one light default avatar (no accessories, no effects) in pastel colors,
 -- built once and cloned per tile: far less lag than copying your full avatar
 local DancerTemplate = nil
-local function BuildDancerTemplate()
+local function BuildDancerTemplate(want)
     local _, _, myHum = GetParts()
-    local rig = myHum and myHum.RigType or Enum.HumanoidRigType.R15
+    local rig = want or (myHum and myHum.RigType or Enum.HumanoidRigType.R15)
     local ok, model = pcall(function()
         local d = Instance.new("HumanoidDescription")
         local skin = Color3.fromRGB(255, 224, 233)
@@ -4647,10 +6053,17 @@ local function BuildDancerTemplate()
     return ok2 and clone or nil
 end
 
-local function MakeDancer()
-    DancerTemplate = DancerTemplate or BuildDancerTemplate()
-    if not DancerTemplate then return nil end
-    local clone = DancerTemplate:Clone()
+local function MakeDancer(want)
+    local template
+    if want then
+        Cx.animDancer = Cx.animDancer or BuildDancerTemplate(want)
+        template = Cx.animDancer
+    else
+        DancerTemplate = DancerTemplate or BuildDancerTemplate()
+        template = DancerTemplate
+    end
+    if not template then return nil end
+    local clone = template:Clone()
     for _, d in ipairs(clone:GetDescendants()) do
         if d:IsA("LuaSourceContainer") or d:IsA("Sound") or d:IsA("ForceField")
             or d:IsA("ParticleEmitter") or d:IsA("Sparkles")
@@ -4673,6 +6086,8 @@ local function MakeDancer()
     if hum then hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end
     return clone
 end
+
+Cx.MakeDancer = MakeDancer
 
 function FrameCamera(cam, model)
     local root = model:FindFirstChild("HumanoidRootPart")
@@ -4798,6 +6213,9 @@ local function NewTile(e)
         Text = "",
         AutoButtonColor = false,
         BackgroundColor3 = C.Ink2,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.new(1 / COLS, -6, 0, TILE_H),
+        Visible = false,
         Parent = EmoteScroll,
     }, { Round(12) })
     t.Pop = New("UIScale", { Parent = t.Frame })
@@ -4903,28 +6321,37 @@ local function NewTile(e)
     return t
 end
 
--- hand dancers to the tiles you can see
+-- show the tiles you can see (plus two rows above and below), hide the rest.
+-- A tile is only built the first time you scroll to it.
+local shownTiles = {}
 local function UpdateVisible()
     if CurrentTab ~= "emotes" then return end
-    local top = EmoteScroll.CanvasPosition.Y
-    local viewH = EmoteScroll.AbsoluteSize.Y / math.max(FitScale.Scale, 0.01)
+    local spacer = EmoteScroll:FindFirstChild("Spacer")
+    local scale = math.max(FitScale.Scale, 0.01)
+    local top = math.max((EmoteScroll.AbsolutePosition.Y - spacer.AbsolutePosition.Y) / scale, 0)
+    local viewH = EmoteScroll.AbsoluteSize.Y / scale
     local rowH = TILE_H + 6
-    local firstRow = math.floor(top / rowH)
-    local lastRow = math.floor((top + viewH) / rowH) + 1 -- load one row ahead
+    local firstRow = math.max(math.floor(top / rowH) - 2, 0)
+    local lastRow = math.floor((top + viewH) / rowH) + 2
     local want = {}
     for i = firstRow * COLS + 1, math.min(#matches, (lastRow + 1) * COLS) do
-        local t = TileByEmote[matches[i].id]
-        if t then want[t] = true end
+        local e = matches[i]
+        local t = TileByEmote[e.id] or NewTile(e)
+        local col, row = (i - 1) % COLS, math.floor((i - 1) / COLS)
+        t.Frame.Position = UDim2.new((col + 0.5) / COLS, -3, 0, row * rowH + TILE_H / 2)
+        t.Frame.Visible = true
+        if t.Thumb.Image == "" then
+            t.Thumb.Image = "rbxthumb://type=Asset&id=" .. tostring(e.id) .. "&w=150&h=150"
+        end
+        want[t] = true
     end
-    for _, entry in ipairs(Pool) do
-        if entry.Owner and not want[entry.Owner] then ReleaseDancer(entry.Owner) end
-    end
-    for i = firstRow * COLS + 1, math.min(#matches, (lastRow + 1) * COLS) do
-        local t = TileByEmote[matches[i].id]
-        if t and t.Thumb.Image == "" then
-            t.Thumb.Image = "rbxthumb://type=Asset&id=" .. tostring(t.Emote.id) .. "&w=150&h=150"
+    for t in pairs(shownTiles) do
+        if not want[t] then
+            t.Frame.Visible = false
+            ReleaseDancer(t)
         end
     end
+    shownTiles = want
 end
 
 Filter = function()
@@ -4933,29 +6360,22 @@ Filter = function()
     for _, e in ipairs(EmoteList) do
         local show = (not favMode or Favs[tostring(e.id)])
             and (q == "" or string.lower(e.name):find(q, 1, true))
-        local t = TileByEmote[e.id]
-        if show then
-            table.insert(matches, e)
-            t = t or NewTile(e)
-            t.Frame.LayoutOrder = #matches
-            t.Frame.Visible = true
-        elseif t then
-            t.Frame.Visible = false
-            ReleaseDancer(t)
-        end
+        if show then table.insert(matches, e) end
     end
+    EmoteScroll:FindFirstChild("Spacer").Size = UDim2.fromOffset(1, math.ceil(#matches / COLS) * (TILE_H + 6))
     CountLabel.Text = #matches .. ""
     EmoteScroll.CanvasPosition = Vector2.zero
     task.defer(UpdateVisible)
 end
 
--- only hand out previews once scrolling settles
-local scrollToken = 0
+-- while scrolling: refresh the visible tiles at most every 0.04 s
+local scrollBusy = false
 EmoteScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-    scrollToken += 1
-    local my = scrollToken
-    task.delay(0.15, function()
-        if my == scrollToken then UpdateVisible() end
+    if scrollBusy then return end
+    scrollBusy = true
+    task.delay(0.04, function()
+        scrollBusy = false
+        UpdateVisible()
     end)
 end)
 
@@ -4995,6 +6415,471 @@ end
 
 ------------------------------------------------------------
 end
+
+-- YOUR ANIMATIONS: Roblox's own animation packs on your own body. They're played by your character
+-- itself, and Roblox sends those to everyone, so other players see them too.
+function Cx.BuildAnims()
+    -- name, idle, looking around, walk, run, jump, climb, fall, swim, floating
+    local PACKS = {
+        { "ninja", 656117400, 656118341, 656121766, 656118852, 656117878, 656114359, 656115606, 656119721, 656121397 },
+        { "vampire", 1083445855, 1083450166, 1083473930, 1083462077, 1083455352, 1083439238, 1083443587, 1083464683, 1083467779 },
+        { "princess", 941003647, 941013098, 941028902, 941015281, 941008832, 940996062, 941000007, 941018893, 941025398 },
+        { "stylish", 616136790, 616138447, 616146177, 616140816, 616139451, 616133594, 616134815, 616143378, 616144772 },
+        { "popstar", 1212900985, 1212900985, 1212980338, 1212980348, 1212954642, 1213044953, 1212900995, 1212852603, 1151221899 },
+        { "bubbly", 910004836, 910009958, 910034870, 910025107, 910016857, 909997997, 910001910, 910028158, 910030921 },
+        { "superhero", 616111295, 616113536, 616122287, 616117076, 616115533, 616104706, 616108001, 616119360, 616120861 },
+        { "mage", 707742142, 707855907, 707897309, 707861613, 707853694, 707826056, 707829716, 707876443, 707894699 },
+        { "levitation", 616006778, 616008087, 616013216, 616010382, 616008936, 616003713, 616005863, 616011509, 616012453 },
+        { "astronaut", 891621366, 891633237, 891667138, 891636393, 891627522, 891609353, 891617961, 891639666, 891663592 },
+        { "knight", 657595757, 657568135, 657552124, 657564596, 658409194, 658360781, 657600338, 657560551, 657557095 },
+        { "pirate", 750781874, 750782770, 750785693, 750783738, 750782230, 750779899, 750780242, 750784579, 750785176 },
+        { "robot", 616088211, 616089559, 616095330, 616091570, 616090535, 616086039, 616087089, 616092998, 616094091 },
+        { "toy", 782841498, 782845736, 782843345, 782842708, 782847020, 782843869, 782846423, 782844582, 782845186 },
+        { "cartoony", 742637544, 742638445, 742640026, 742638842, 742637942, 742636889, 742637151, 742639220, 742639812 },
+        { "cowboy", 1014390418, 1014398616, 1014421541, 1014401683, 1014394726, 1014380606, 1014384571, 1014406523, 1014411816 },
+        { "elder", 845397899, 845400520, 845403856, 845386501, 845398858, 845392038, 845396048, 845401742, 845403127 },
+        { "werewolf", 1083195517, 1083214717, 1083178339, 1083216690, 1083218792, 1083182000, 1083189019, 1083222527, 1083225406 },
+        { "zombie", 616158929, 616160636, 616168032, 616163682, 616161997, 616156119, 616157476, 616165109, 616166655 },
+        { "patrol", 1149612882, 1150842221, 1151231493, 1150967949, 1150944216, 1148811837, 1148863382, 1151204998, 1151221899 },
+    }
+    local STATES = { idle = { 2, 3 }, walk = { 4 }, run = { 5 }, jump = { 6 }, climb = { 7 }, fall = { 8 }, swim = { 9 }, swimidle = { 10 } }
+    local PARTS = {
+        all = { "idle", "walk", "run", "jump", "climb", "fall", "swim", "swimidle" },
+        walk = { "walk" }, run = { "run" }, fall = { "fall" }, jump = { "jump" },
+        swim = { "swim", "swimidle" }, climb = { "climb" }, idle = { "idle" },
+    }
+    local ORDER = { "all", "walk", "run", "fall", "jump", "swim", "climb", "idle" }
+    local byName = {}
+    for _, p in ipairs(PACKS) do byName[p[1]] = p end
+
+    local pick = {} -- [state] = pack name
+    local saved = ReadJSON("animations.json", nil)
+    if type(saved) == "table" then
+        for state in pairs(STATES) do
+            if byName[saved[state]] then pick[state] = saved[state] end
+        end
+        if not saved.v then -- saved before swimming was here: one style for everything includes it
+            local same = pick.idle
+            for _, state in ipairs({ "walk", "run", "jump", "climb", "fall" }) do
+                if pick[state] ~= same then same = nil end
+            end
+            pick.swim, pick.swimidle = same, same
+        end
+    end
+
+    local normal, ours = {}, {} -- [Animation] = what it was before / what we put there; emptied with every new body
+    local tries = 0
+    local turn = 0
+    -- the game's walking script only looks at these when it starts, so it's started again
+    local function Swap(script, hum, list)
+        if #list == 0 then return end
+        script.Disabled = true
+        local animator = hum:FindFirstChildOfClass("Animator")
+        for _, t in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
+            if t.Animation and t.Animation:IsDescendantOf(script) then t:Stop(0.15) end
+        end
+        for _, c in ipairs(list) do
+            c[1].AnimationId = c[2]
+            ours[c[1]] = c[2]
+        end
+        script.Disabled = false
+    end
+    local function Apply(char, tell)
+        turn += 1
+        local my = turn
+        local hum = char:WaitForChild("Humanoid", 10)
+        local script = char:WaitForChild("Animate", 5)
+        local function Current() return Alive and my == turn and char.Parent and hum and hum.Parent end
+        if not Current() then return end
+        if hum.RigType ~= Enum.HumanoidRigType.R15 then
+            if tell then Notify("needs an r15 body") end
+            return
+        end
+        if not script or not script:IsA("LocalScript") or script.Disabled then
+            if tell then Notify("this game has its own animations") end
+            return
+        end
+        if hum.Sit then -- it would make you stand up inside the chair
+            if tell then Notify("changes when you stand up") end
+            repeat task.wait(0.3) until not Current() or not hum.Sit
+            if not Current() then return end
+        end
+        local list = {}
+        for state, columns in pairs(STATES) do
+            local folder = script:FindFirstChild(state)
+            local anims = {}
+            for _, a in ipairs(folder and folder:GetChildren() or {}) do
+                if a:IsA("Animation") then table.insert(anims, a) end
+            end
+            table.sort(anims, function(a, b) return a.Name < b.Name end)
+            for i, a in ipairs(anims) do
+                if a.AnimationId ~= ours[a] then normal[a] = a.AnimationId end -- your avatar's own, also when the game sets it late
+                local pack = byName[pick[state]]
+                local id = pack and "rbxassetid://" .. pack[columns[math.min(i, #columns)]] or normal[a]
+                if a.AnimationId ~= id then table.insert(list, { a, id }) end
+            end
+        end
+        Swap(script, hum, list)
+    end
+    local function Use(tell)
+        local char = Player.Character
+        if char then task.spawn(Apply, char, tell) end
+    end
+    Bind(Player.CharacterAdded, function(char)
+        table.clear(normal)
+        table.clear(ours)
+        tries = 0
+        if next(pick) then
+            task.wait(0.6) -- let the game finish dressing you first
+            if char.Parent then Apply(char, false) end
+        end
+    end)
+    -- some games put your avatar's animations back a little after you spawn: yours goes on again,
+    -- at most 8 times per body, so it never fights with a game that keeps insisting
+    task.spawn(function()
+        while Alive do
+            task.wait(2)
+            local char = Player.Character
+            if char and next(pick) and tries < 8 then
+                for a, id in pairs(ours) do
+                    if a:IsDescendantOf(char) and a.AnimationId ~= id then
+                        tries += 1
+                        Use(false)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+    function Cx.ResetAnims() -- when the menu closes: your choice stays saved, your body goes back to normal
+        turn += 1
+        local char = Player.Character
+        local script, hum = char and char:FindFirstChild("Animate"), char and char:FindFirstChildOfClass("Humanoid")
+        if not (script and hum) or script.Disabled then return end
+        local list = {}
+        for a, id in pairs(normal) do
+            if a:IsDescendantOf(script) and a.AnimationId ~= id then table.insert(list, { a, id }) end
+        end
+        Swap(script, hum, list)
+    end
+
+    local function Save()
+        local out = { v = 2 }
+        for state, name in pairs(pick) do out[state] = name end
+        WriteJSON("animations.json", out)
+    end
+
+    -- THE PAGE: like the emotes, every style is a tile with Roblox's own picture of the move, and only
+    -- the tile under your mouse plays it. Nothing else on the page moves, so it costs no fps.
+    local PICS = { -- walk, run, fall, jump, swim, climb, idle
+        ninja = { 658831143, 658830056, 658831500, 658832070, 658832807, 658833139, 658832408 },
+        vampire = { 1113741192, 1113740510, 1113742092, 1113742359, 1113742944, 1113743239, 1113742618 },
+        stylish = { 619512767, 619512153, 619511417, 619511974, 619512450, 619509955, 619511648 },
+        bubbly = { 1018549681, 1018548665, 1018552770, 1018553240, 1018554245, 1018554668, 1018553897 },
+        superhero = { 619529601, 619528716, 619527817, 619528412, 619529095, 619527470, 619528125 },
+        mage = { 754636298, 754635032, 754636589, 754637084, 754638471, 754639239, 754637456 },
+        levitation = { 619544080, 619543231, 619541867, 619542888, 619543721, 619541458, 619542203 },
+        astronaut = { 1090131576, 1090130630, 1090132063, 1090132507, 1090133583, 1090134016, 1090133099 },
+        knight = { 734326330, 734325948, 734326679, 734326930, 734327363, 734329002, 734327140 },
+        pirate = { 837023892, 837023444, 837024147, 837024350, 837025054, 837025325, 837024662 },
+        robot = { 619522849, 619522386, 619521521, 619522088, 619522642, 619521311, 619521748 },
+        toy = { 973767371, 973766674, 973768058, 973770652, 973772659, 973773170, 973771666 },
+        cartoony = { 837010234, 837009922, 837010685, 837011171, 837012509, 837013990, 837011741 },
+        elder = { 892267099, 892265784, 892267521, 892267917, 892268710, 892269341, 892268340 },
+        werewolf = { 1113751657, 1113750642, 1113751889, 1113752285, 1113752975, 1113754738, 1113752682 },
+        zombie = { 619537468, 619536621, 619535616, 619536283, 619537096, 619535091, 619535834 },
+    }
+    local COLS, TILE_H = 4, 130
+    local Page = New("Frame", {
+        Name = "animation", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false, Parent = Body,
+    })
+    Pages["animation"] = { Frame = Page }
+    local strip = New("Frame", {
+        BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34), Parent = Page,
+    }, {
+        New("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center,
+            Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder,
+        }),
+    })
+    local scroll = New("ScrollingFrame", {
+        BackgroundTransparency = 1, BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 1, -40), Position = UDim2.fromOffset(0, 40),
+        ScrollBarThickness = 4, ScrollBarImageColor3 = C.Hot,
+        CanvasSize = UDim2.fromOffset(0, math.ceil((#PACKS + 1) / COLS) * (TILE_H + 6) + 12),
+        ScrollingDirection = Enum.ScrollingDirection.Y, Parent = Page,
+    })
+    local part, chips, tiles = "all", {}, {}
+
+    local function Chosen(name) -- name = nil: your avatar's own
+        for _, state in ipairs(PARTS[part]) do
+            if pick[state] ~= name then return false end
+        end
+        return true
+    end
+    local function Mark()
+        for name, c in pairs(chips) do
+            TileColor(c, name == part and C.Hot or C.White, name == part and C.White or C.Ink)
+        end
+        for _, t in ipairs(tiles) do
+            local on = Chosen(t.name)
+            t.frame.BackgroundColor3 = on and C.Ink3 or C.Ink2
+            t.stroke.Thickness = on and 3 or 0
+            t.on.Visible = on
+        end
+    end
+    local function OwnId(state) -- what your avatar came with
+        local script = Player.Character and Player.Character:FindFirstChild("Animate")
+        local folder = script and script:FindFirstChild(state)
+        local first
+        for _, a in ipairs(folder and folder:GetChildren() or {}) do
+            if a:IsA("Animation") and (not first or a.Name < first.Name) then first = a end
+        end
+        local id = first and (normal[first] or first.AnimationId)
+        return id ~= "" and id or nil
+    end
+    local function Seen(t)
+        local y, top = t.frame.AbsolutePosition.Y, scroll.AbsolutePosition.Y
+        return y + t.frame.AbsoluteSize.Y > top and y < top + scroll.AbsoluteSize.Y
+    end
+
+    -- a stage = one dancer in a little window. The tiles with a picture share one; the few styles
+    -- Roblox has no picture of keep their own, standing still in the middle of the move.
+    local shared, stages = nil, {}
+    local function NewStage(parent)
+        local model = Cx.MakeDancer(Enum.HumanoidRigType.R15)
+        local hum = model and model:FindFirstChildOfClass("Humanoid")
+        if not hum then return nil end
+        local colors = model:FindFirstChildOfClass("BodyColors")
+        if colors then colors:Destroy() end
+        for _, p in ipairs(model:GetDescendants()) do -- the same look as Roblox's pictures
+            if p:IsA("BasePart") then
+                p.Color = p.Name:find("Torso") and Color3.fromRGB(214, 106, 28) or Color3.fromRGB(226, 226, 226)
+            end
+        end
+        local view = New("ViewportFrame", {
+            BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, -26), Visible = false, ZIndex = 2,
+            Ambient = Color3.fromRGB(170, 170, 170), LightColor = Color3.new(1, 1, 1),
+            LightDirection = Vector3.new(-1, -1, 1), Parent = parent,
+        })
+        local cam = New("Camera", { FieldOfView = 42, Parent = view })
+        view.CurrentCamera = cam
+        model.Parent = New("WorldModel", { Parent = view })
+        FrameCamera(cam, model)
+        cam.CFrame += Vector3.new(0, 0.3, 0) -- room for the head
+        local stage = {
+            view = view, cam = cam, model = model,
+            animator = hum:FindFirstChildOfClass("Animator") or New("Animator", { Parent = hum }),
+        }
+        table.insert(stages, stage)
+        return stage
+    end
+    local function Clear(stage)
+        stage.view.Visible = false
+        if stage.track then
+            stage.track:Stop(0)
+            stage.track:Destroy()
+            stage.track = nil
+        end
+    end
+    local function Play(t)
+        local stage = t.stage
+        if not t.pic then
+            stage = stage or NewStage(t.frame)
+            t.stage = stage
+        else
+            if not shared and not t.making then
+                t.making = true
+                local new = NewStage(t.frame)
+                t.making = nil
+                if shared and new then -- two were made at once: one is enough
+                    table.remove(stages, table.find(stages, new))
+                    new.view:Destroy()
+                else
+                    shared = shared or new
+                end
+            end
+            stage = shared
+            if not t.hot then return end -- the mouse has already left
+        end
+        if not stage or not t.want then return end
+        Clear(stage)
+        stage.view.Parent = t.frame
+        stage.owner, stage.posed = t, false
+        -- turned a little so you can see the steps; swimming lies flat, so it needs more room
+        stage.model:PivotTo(CFrame.Angles(0, math.rad(part == "idle" and 15 or part == "swim" and 60 or 38), 0))
+        stage.cam.FieldOfView = part == "swim" and 50 or 42
+        local anim = Instance.new("Animation")
+        anim.AnimationId = t.want
+        local ok, track = pcall(function() return stage.animator:LoadAnimation(anim) end)
+        if not ok or not track then return end
+        track.Looped = true
+        track:Play(0, 1, 0) -- speed 0: the loop below moves it
+        stage.track, stage.start, stage.due = track, os.clock(), 0
+    end
+    local function Leave(t)
+        t.hot = false
+        if t.pic and shared and shared.owner == t then
+            Clear(shared)
+            shared.owner = nil
+            t.pic.Visible = true
+        end
+    end
+
+    Bind(RunService.Heartbeat, function()
+        if CurrentTab ~= "animation" or not Holder.Visible then return end
+        local now = os.clock()
+        for _, stage in ipairs(stages) do
+            local t, track = stage.owner, stage.track
+            if t and track and (t.hot or not stage.posed) and now >= stage.due then
+                local length = track.Length
+                if length > 0 then
+                    stage.due = now + 0.03
+                    if t.hot then
+                        track.TimePosition = (now - stage.start) % length
+                    else
+                        track.TimePosition = length * 0.3
+                        stage.posed = true
+                    end
+                    if not stage.view.Visible then
+                        stage.view.Visible = true
+                        if t.pic then t.pic.Visible = false end
+                        t.status.Text = ""
+                    end
+                end
+            end
+        end
+    end)
+
+    local filling = false
+    local function Fill() -- the styles without a picture get their pose, one at a time, once you can see them
+        if filling then return end
+        filling = true
+        task.spawn(function()
+            while Alive and CurrentTab == "animation" do
+                local todo
+                for _, t in ipairs(tiles) do
+                    if not t.pic and t.have ~= t.want and Seen(t) then todo = t break end
+                end
+                if not todo then break end
+                todo.have = todo.want
+                pcall(Play, todo)
+                task.wait()
+            end
+            filling = false
+        end)
+    end
+    local function Want() -- which move every tile should show
+        local move = part == "all" and "run" or part
+        for _, t in ipairs(tiles) do
+            t.want = t.name and "rbxassetid://" .. byName[t.name][STATES[move][1]] or OwnId(move)
+            if t.pic and t.name then
+                t.pic.Image = "rbxthumb://type=Asset&id=" .. PICS[t.name][table.find(ORDER, move) - 1] .. "&w=150&h=150"
+            elseif not t.pic and t.have ~= t.want then
+                t.status.Text = "LOADING"
+            end
+        end
+    end
+
+    local function AddTile(i, name)
+        local t = { name = name }
+        t.frame = New("TextButton", {
+            Text = "", AutoButtonColor = false, BackgroundColor3 = C.Ink2, AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.new(1 / COLS, -10, 0, TILE_H - 2),
+            Position = UDim2.new(((i - 1) % COLS + 0.5) / COLS, -3, 0, math.floor((i - 1) / COLS) * (TILE_H + 6) + TILE_H / 2 + 4),
+            Parent = scroll,
+        }, { Round(12) })
+        t.pop = New("UIScale", { Parent = t.frame })
+        t.stroke = New("UIStroke", { Color = C.Hot, Thickness = 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = t.frame })
+        local band = New("Frame", {
+            BackgroundColor3 = name and C.Hot or C.Plum, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1),
+            Size = UDim2.new(1, 0, 0, 24), Position = UDim2.fromScale(0, 1), ZIndex = 3, Parent = t.frame,
+        }, { Round(12) })
+        New("Frame", { -- squares off the band's top corners
+            BackgroundColor3 = band.BackgroundColor3, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 12), ZIndex = 3, Parent = band,
+        })
+        Label({
+            Text = string.upper(name or "my avatar"), TextColor3 = C.White, TextSize = 15,
+            TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.fromScale(1, 1), ZIndex = 4, Parent = band,
+        }, F.Display)
+        t.status = Label({
+            Text = "", TextColor3 = C.Dim, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center,
+            Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromScale(0, 0.36), ZIndex = 3, Parent = t.frame,
+        }, F.Bold)
+        if not name or PICS[name] then
+            t.pic = New("ImageLabel", {
+                Image = name and "" or "rbxthumb://type=Avatar&id=" .. Player.UserId .. "&w=352&h=352",
+                BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, AnchorPoint = Vector2.new(0.5, 0),
+                Size = UDim2.new(1, -16, 1, -34), Position = UDim2.new(0.5, 0, 0, 5), ZIndex = 2, Parent = t.frame,
+            })
+        end
+        t.on = New("Frame", {
+            BackgroundTransparency = 1, Size = UDim2.fromOffset(36, 20), Position = UDim2.new(1, -40, 0, 4),
+            ZIndex = 4, Visible = false, Parent = t.frame,
+        })
+        Shape(t.on, C.Ink, { ZIndex = 4 })
+        Label({
+            Text = "ON", TextColor3 = C.White, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Center,
+            Size = UDim2.fromScale(1, 1), ZIndex = 5, Parent = t.on,
+        }, F.Display)
+        t.frame.MouseEnter:Connect(function()
+            for _, other in ipairs(tiles) do
+                if other.hot and other ~= t then Leave(other) end
+            end
+            t.hot = true
+            Tween(t.pop, Quick, { Scale = 1.04 })
+            if t.pic then Play(t) elseif t.stage then t.stage.start = os.clock() end
+        end)
+        t.frame.MouseLeave:Connect(function()
+            Leave(t)
+            Tween(t.pop, Quick, { Scale = 1 })
+        end)
+        t.frame.MouseButton1Click:Connect(function()
+            t.pop.Scale = 0.9
+            Tween(t.pop, Pop, { Scale = 1 })
+            local off = name and Chosen(name) -- the same one again = back to your avatar's own
+            for _, state in ipairs(PARTS[part]) do pick[state] = not off and name or nil end
+            Save()
+            Mark()
+            Notify(part .. " · " .. (not off and name or "my avatar"))
+            Use(true)
+        end)
+        tiles[i] = t
+    end
+
+    for i, name in ipairs(ORDER) do
+        local c = Tile(strip, string.upper(name), 54, false)
+        c.LayoutOrder = i
+        c.MouseButton1Click:Connect(function()
+            if part == name then return end
+            part = name
+            Want()
+            Mark()
+            Fill()
+        end)
+        chips[name] = c
+    end
+    scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(Fill)
+    OnTabOpen["animation"] = function()
+        if #tiles == 0 then
+            AddTile(1, nil)
+            for i, p in ipairs(PACKS) do AddTile(i + 1, p[1]) end
+        end
+        Want()
+        Mark()
+        local _, _, hum = GetParts()
+        if hum and hum.RigType ~= Enum.HumanoidRigType.R15 then Notify("needs an r15 body") end
+        task.wait() -- the page needs one frame to get its size
+        Fill()
+    end
+    OnTabClose["animation"] = function()
+        for _, t in ipairs(tiles) do
+            if t.hot then Leave(t) end
+        end
+    end
+    if next(pick) then Use(false) end
+end
+Cx.BuildAnims()
 
 do
 ------------------------------------------------------------
@@ -5132,9 +7017,10 @@ AddTab("protect", 1)
 AddTab("character", 2)
 AddTab("players", 3)
 AddTab("emotes", 4)
-AddTab("shaders", 5)
-AddTab("misc", 6)
-AddTab("about", 7)
+AddTab("animation", 5)
+AddTab("shaders", 6)
+AddTab("misc", 7)
+AddTab("about", 8)
 
 ------------------------------------------------------------
 -- Main loops
@@ -5193,19 +7079,94 @@ end
 
 Cx.IsSitting = IsSitting -- the shield's health loop further up needs it too
 
+-- joined to something that isn't a player, a tool or a threat: a cart, a chair you drag, a ride.
+-- It moves you, so its speed isn't a fling.
+function Cx.Carried(char, root)
+    if os.clock() < (Cx.carriedAt or 0) and Cx.carriedFor == root then return Cx.carried end
+    Cx.carriedAt, Cx.carriedFor, Cx.carried = os.clock() + 0.2, root, false
+    pcall(function()
+        for i, p in ipairs(root:GetConnectedParts(true)) do
+            if i > 200 then break end
+            if not p:IsDescendantOf(char) then
+                if IsAttacker(p) then Cx.carried = false break end
+                Cx.carried = true
+            end
+        end
+    end)
+    return Cx.carried
+end
+
+-- while a chair or ride moves you, your safe spot moves along (it used to stay where you sat
+-- down, so getting off somewhere else pulled you all the way back)
+function Cx.SeatSpot(char, root, hum)
+    if os.clock() < (Cx.seatSpotAt or 0) then return end
+    Cx.seatSpotAt = os.clock() + 0.3
+    Cx.seatRay = Cx.seatRay or RaycastParams.new()
+    Cx.seatRay.FilterType = Enum.RaycastFilterType.Exclude
+    Cx.seatRay.FilterDescendantsInstances = { char, hum.SeatPart }
+    Cx.seatRay.IgnoreWater = false
+    local hit = workspace:Raycast(root.Position, Vector3.new(0, -20, 0), Cx.seatRay)
+    if not hit or hit.Material == Enum.Material.Water then return end
+    local look = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+    if look.Magnitude < 0.1 then look = Vector3.new(0, 0, -1) end
+    local pos = root.Position + Vector3.new(0, 2, 0)
+    lastSafeCFrame = CFrame.lookAt(pos, pos + look.Unit)
+end
+
+-- are YOU the one moving yourself? You were just on a chair or ride, or you're dragging something
+-- loose with the mouse or an item. Your own speed is never a fling, however fast it is.
+function Cx.OwnMove(char, hum)
+    local now = os.clock()
+    if (hum.Sit or hum.SeatPart) and not Cx.taken then
+        Cx.ownUntil = math.max(Cx.ownUntil or 0, now + 2)
+    elseif (Cx.grabLoose or char:FindFirstChildOfClass("Tool"))
+        and (UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or now - (Cx.clickedAt or -99) < 1) then
+        Cx.ownUntil = math.max(Cx.ownUntil or 0, now + 1.5)
+    end
+    return now < (Cx.ownUntil or 0)
+end
+
+-- someone right next to you who spins or shoots around like a flinger (people in chairs don't count)
+function Cx.FlingerNear(root)
+    local now = os.clock()
+    if now < (Cx.flingerAt or 0) then return Cx.flinger end
+    Cx.flingerAt, Cx.flinger = now + 0.1, false
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local r = plr ~= Player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        if r and (r.Position - root.Position).Magnitude < 16 then
+            local h = plr.Character:FindFirstChildOfClass("Humanoid")
+            local v = r.AssemblyLinearVelocity
+            if not (h and (h.Sit or h.SeatPart)) and (r.AssemblyAngularVelocity.Magnitude > 60
+                or Vector3.new(v.X, 0, v.Z).Magnitude > math.max(120, h and h.WalkSpeed * 3 or 0)) then
+                Cx.flinger = true
+                break
+            end
+        end
+    end
+    return Cx.flinger
+end
+
 local function Clamp(root, hum)
     if not (S.Shield or S.AntiFling) then return false end
     local v = root.AssemblyLinearVelocity
     local w = root.AssemblyAngularVelocity
-    local maxUp = GetJumpVelocity(hum) * 1.15 + 10
-    local maxSide = hum.WalkSpeed * 1.4 + 20
+    local maxUp = GetJumpVelocity(hum) * 1.15 + 40
+    local maxSide = math.max(hum.WalkSpeed * 2 + 30, 90) -- dashes and slides are fine, flings are far faster
     local horizontal = Vector3.new(v.X, 0, v.Z).Magnitude
     local tumble = Vector3.new(w.X, 0, w.Z).Magnitude
 
     if v.Y > maxUp or horizontal > maxSide or tumble > 40 then
+        if Cx.OwnMove(root.Parent, hum) and not Cx.FlingerNear(root) then
+            Cx.ownUntil = math.max(Cx.ownUntil, os.clock() + 0.3) -- until you've slowed down by yourself
+            return false
+        end
+        Cx.Why("stopped a fling", root, hum)
         root.AssemblyLinearVelocity = Vector3.new(0, math.min(v.Y, 0), 0)
         root.AssemblyAngularVelocity = Vector3.zero
-        if lastSafeCFrame then root.CFrame = lastSafeCFrame end
+        -- back to where you were one frame ago, never to an old spot. If you're further away than
+        -- that speed explains, the game (or you) teleported: stay there.
+        local prev = Cx.prevRoot == root and Cx.prevCF
+        if prev and (root.Position - prev.Position).Magnitude < v.Magnitude * 0.12 + 6 then root.CFrame = prev end
         return true
     end
     return false
@@ -5268,7 +7229,11 @@ Bind(RunService.Stepped, Cx.Timed(function()
                 local model = p:FindFirstAncestorOfClass("Model")
                 local isBody = model and model:FindFirstChildOfClass("Humanoid")
                     and not p:FindFirstAncestorOfClass("Tool")
-                if not isBody then Ghost(p) end
+                -- not what you're sitting on, attached to or dragging: it would sink through the floor with you
+                local base = p.AssemblyRootPart
+                local yours = base ~= nil and (base == root.AssemblyRootPart
+                    or (Cx.grabLoose ~= nil and Cx.grabLoose.Parent ~= nil and base == Cx.grabLoose.AssemblyRootPart))
+                if not isBody and not yours then Ghost(p) end
             end
         end
     end
@@ -5288,7 +7253,7 @@ Bind(RunService.Stepped, Cx.Timed(function()
 
     -- fly moves you faster than walking, so the speed clamp sits out while you fly
     if (S.Shield or S.AntiFling) and not riding and not Cx.flying and not fc.anchored
-        and not IsSitting(char, root, hum) then
+        and not IsSitting(char, root, hum) and not Cx.Carried(char, root) then
         Clamp(root, hum)
     end
 end))
@@ -5330,14 +7295,28 @@ Bind(RunService.Heartbeat, Cx.Timed(function(dt)
             root.CFrame = target
             root.AssemblyLinearVelocity = troot.AssemblyLinearVelocity
             root.AssemblyAngularVelocity = Vector3.zero
+            Cx.prevRoot, Cx.prevCF = root, target
             if riding.mode ~= "stand" and not hum.Sit then hum.Sit = true end
         end
+        Cx.tpFrom = nil
         return
     end
 
-    if fc.anchored or Cx.flying or IsSitting(char, root, hum) then return end
+    if not fc.anchored and not Cx.flying then Cx.CheckHeld(char, root, hum) end
+    local held = not fc.anchored and not Cx.flying and (IsSitting(char, root, hum) or Cx.Carried(char, root))
+    if held or fc.anchored or Cx.flying then
+        if held then
+            Cx.SeatSpot(char, root, hum)
+            if not Cx.taken then Cx.ownUntil = os.clock() + 2 end -- getting off at speed is your own doing
+        end
+        Cx.tpFrom = nil
+        Cx.prevRoot, Cx.prevCF = root, root.CFrame
+        return
+    end
+    Cx.CheckMoved(char, root, dt)
 
     local acted = Clamp(root, hum)
+    Cx.prevRoot, Cx.prevCF = root, root.CFrame
     if not acted and hum.FloorMaterial ~= Enum.Material.Air and hum.FloorMaterial ~= Enum.Material.Water
         and hum:GetState() ~= Enum.HumanoidStateType.Swimming then
         lastSafeCFrame = root.CFrame
@@ -5383,6 +7362,8 @@ local function Cleanup()
     Cx.SetVoidSafe(false)
     Cx.ApplyGod(nil)
     if Cx.RemoveTpTool then pcall(Cx.RemoveTpTool) end
+    if Cx.Untame then pcall(Cx.Untame) end
+    if Cx.ResetAnims then pcall(Cx.ResetAnims) end
     if Cx.RemovePlatform then pcall(Cx.RemovePlatform) end
     if S.Shaders then pcall(env.CherryLoader_Shaders, false) end
     env.CherryLoader_Shaders = nil
@@ -5865,9 +7846,6 @@ end
 
 -- goodbye: the window snaps away, then the beam says thanks
 function Cx.Outro()
-    local s = FitScale.Scale
-    Tween(FitScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = s * 0.6 })
-    task.wait(0.22)
     Holder.Visible = false
     Reopen.Visible = false
     Cx.BeamShow({ small = "", big = "TOKIMEKI LOADER", emblem = true, hold = 1.1 })
@@ -5888,10 +7866,8 @@ local function ShowWindow()
     if not Alive then return end
     SelectTab("home")
     Refit()
-    local s = FitScale.Scale
-    FitScale.Scale = s * 0.85
     SetWindowVisible(true)
-    Tween(FitScale, Pop, { Scale = s })
+    Cx.SlideIn()
 end
 
 -- opening from the minimized icon: a small pop
@@ -5904,10 +7880,10 @@ function Cx.PopWindow(at)
         Holder.Position = UDim2.new(0.5, at.X - vp.X / 2, 0.5, at.Y - vp.Y / 2)
         ClampToScreen()
     end
-    local s = FitScale.Scale
-    FitScale.Scale = s * 0.8
-    Tween(FitScale, Pop, { Scale = s })
+    Cx.SlideIn()
 end
+
+Cx.RestoreSettings()
 
 -- intro: the same beam, with the emblem and the name, then the window pops open
 task.spawn(function()

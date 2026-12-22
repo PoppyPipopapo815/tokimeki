@@ -4,7 +4,7 @@
 
 # TokiMeki Loader
 
-A Roblox hangout script with a Persona-style interface: protection, movement, emotes and screen filters in one window.
+A Roblox hangout script with a Persona-style interface: protection, movement, emotes, animations and moving skies in one window.
 
 ![Version](https://img.shields.io/badge/version-1.5-CC4A8B?style=flat-square)
 ![Language](https://img.shields.io/badge/Luau-0C0A0C?style=flat-square)
@@ -26,19 +26,21 @@ The first run downloads the images and the emote list, so it takes a little long
 
 | Tab | What it does |
 | --- | --- |
-| **Protect** | Shield against kill parts, the void and ragdoll, plus anti-fling and anti-AFK |
+| **Protect** | Shield against kill parts, the void and ragdoll, anti-fling and anti-AFK. Extra switches for anti-teleport, anti-trap, anti-spam and auto rejoin |
 | **Character** | Fly, walk speed, jump power, respawn checkpoint and a double-click teleport tool |
 | **Players** | Player profiles with view, teleport, ride and copy avatar |
 | **Emotes** | 541 emotes with search, favorites and speed keys you can change |
-| **Shaders** | Seven soft presets, three slots for your own filters, and sliders for color, light, glow and more, only on your screen |
-| **Misc** | Loader colors, sky floor, free cam, time of day, FPS saver and server hop |
+| **Animation** | 20 animation styles for walk, run, fall, jump, swim, climb and idle. Mix them freely; other players see them too (R15 only) |
+| **Shaders** | Five moving skies (Sunset, Golden, Cherry, Lavender, Aurora) and color wheels for grading, only on your screen |
+| **Misc** | Eight loader colors that also recolor the logo, sky floor, free cam, FPS saver and server hop |
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
 | `Right Shift` | Open or close the window |
-| `−` button | Shrink the window to a draggable icon |
+| `−` button | Shrink the window to a draggable icon. Everything keeps running |
+| `X` button | Close the script completely, protection included |
 | `Q` `E` `R` `F` `Y` | Emote speed: reverse, slow-mo, normal, fast, hyper |
 
 Emote keys can be changed in **Emotes → Edit**.
@@ -48,12 +50,17 @@ Emote keys can be changed in **Emotes → Edit**.
 - An executor that supports `HttpGet` and `loadstring`.
 - `getcustomasset`, `readfile` and `writefile` for the artwork and saved settings.
 
-Your settings are saved on your own PC, in the executor's `workspace/cherryloader` folder.
+Your settings, including the switches you left on, are saved on your own PC, in the executor's `workspace/cherryloader` folder.
 
 ## Good to know
 
+- A sky downloads its pictures the first time you pick it, so give it a few seconds.
 - The shield can't stop a kill that the game's server forces on you.
 - Using an executor is against Roblox's rules and can get an account banned. Use it at your own risk.
+
+## Credits
+
+- The stars behind the Aurora sky come from the [Milky Way panorama](https://www.eso.org/public/images/eso0932a/) by ESO/S. Brunier, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), recolored and blended.
 
 This is an unofficial fan project. It isn't affiliated with Roblox or with the owners of the characters and styles that inspired its design.
 
