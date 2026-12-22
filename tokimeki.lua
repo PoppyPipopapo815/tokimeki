@@ -54,6 +54,10 @@ local Cx = {
     checkpoint = nil,      -- saved spot you respawn at after dying
 }
 
+-- Runs a part of the script in a function of its own. Luau allows 200 locals per function, and
+-- some executors (Xeno) count every one of them, so the main chunk must stay well below that.
+function Cx.Part(fn) fn() end
+
 -- adds up the time our own every-frame code takes; HOME shows it as "script load"
 Cx.spent = 0
 function Cx.Timed(fn)
@@ -3126,7 +3130,7 @@ end
 -- PLAYER page
 ------------------------------------------------------------
 -- HOME: who you are and where you are, the first thing cherry shows
-do
+Cx.Part(function()
     local page = ScrollPage("home")
     local Market = game:GetService("MarketplaceService")
     local Stats = game:GetService("Stats")
@@ -3255,7 +3259,7 @@ do
             task.wait(1)
         end
     end)
-end
+end)
 
 task.wait() -- a breath between pages: building them all in one frame made the game hitch
 local PlayerPage = ScrollPage("protect")
@@ -3318,7 +3322,7 @@ end)
 
 -- EXTRA PROTECTION: four switches, each works on its own and is remembered
 Section(PlayerPage, "extra protection")
-do
+Cx.Part(function()
     local KEYS = { "AntiTp", "AntiTrap", "AntiSpam", "AutoRejoin" }
     local function Save()
         local out = {}
@@ -3465,7 +3469,7 @@ do
             end)
         end)
     end)
-end
+end)
 
 -- anti-teleport, checked every frame before your last safe spot is updated. Our own
 -- teleports always set that spot first, so they are never undone. The game's own
@@ -3896,7 +3900,7 @@ do
     end)
 end
 -- color theme: recolors the open window right away and saves the pick
-do
+Cx.Part(function()
     local function Recolor(new)
         local map, hex = {}, {}
         for k, c in pairs(new) do
@@ -4041,12 +4045,12 @@ do
             pcall(function() game:GetService("ContentProvider"):PreloadAsync(ready) end)
         end
     end)
-end
+end)
 
 -- sky floor: one huge see-through floor, wider than any map, put right under your
 -- feet when you press its key (default P, rebind below). Press again anywhere to
 -- move it to your new height. Made on your screen only, so other players don't see it.
-do
+Cx.Part(function()
     local TILE, GRID = 2048, 7 -- 7 x 7 tiles of 2048 studs: about 14,000 studs across
     local COLORS = {
         { "pink", Color3.fromRGB(255, 79, 154) }, { "cyan", Color3.fromRGB(0, 230, 255) },
@@ -4112,15 +4116,6 @@ do
         Cx.RemovePlatform()
         Notify("floor removed")
     end)
-end
-Section(Pages.misc, "camera")
-ToggleRow(Pages.misc, "free cam", "wasd + q/e · right-click look", "Freecam", function(on)
-    if on then
-        if Cx.flying then Cx.StopFly() end
-        StartFreecam()
-    else
-        StopFreecam()
-    end
 end)
 
 -- SHADERS page: NVIDIA-style filter with presets and live sliders, only on your screen.
@@ -5483,7 +5478,7 @@ Cx.BuildShaders()
 ------------------------------------------------------------
 -- FPS SAVER, SERVER HOP
 ------------------------------------------------------------
-do
+Cx.Part(function()
     local Lighting = game:GetService("Lighting")
     local TeleportService = game:GetService("TeleportService")
 
@@ -5692,7 +5687,7 @@ do
 
 
     env.CherryLoader_FpsSaver = SetFpsSaver
-end
+end)
 
 Section(Pages.misc, "debug")
 ToggleRow(Pages.misc, "hit log", "logs hits in the console", "HitLog", function(on)
@@ -5704,6 +5699,7 @@ end)
 -- fixed search on top, list in its own scroll, status bars docked at the bottom:
 -- nothing above the list ever changes size, so your scroll position never jumps
 ------------------------------------------------------------
+Cx.Part(function()
 local PlayersFrame = New("Frame", {
     Name = "players",
     BackgroundTransparency = 1,
@@ -5743,6 +5739,16 @@ local EmptyLabel = Label({
     Visible = false,
     Parent = PlayerScroll,
 }, F.Display)
+
+-- first in the list, above everyone's names; it scrolls away with them
+ToggleRow({ Frame = PlayerScroll, Next = function() return -1 end }, "free cam", "wasd + q/e · right-click look", "Freecam", function(on)
+    if on then
+        if Cx.flying then Cx.StopFly() end
+        StartFreecam()
+    else
+        StopFreecam()
+    end
+end)
 
 local Dock = New("Frame", {
     BackgroundTransparency = 1,
@@ -6158,13 +6164,12 @@ Bind(Players.PlayerRemoving, function(plr)
     task.defer(RefreshList)
 end)
 OnTabOpen["players"] = RefreshList
+end)
 
 ------------------------------------------------------------
 local FrameCamera
-do
--- EMOTES page: every emote in one scrolling grid. Each tile on screen plays its
--- emote live; tiles scrolled out of view hand their dancer to the ones coming in,
--- so all 541 can be listed without lag.
+Cx.Part(function()
+-- EMOTES page: every emote in one scrolling grid. The tile under your mouse plays its emote live.
 ------------------------------------------------------------
 local EmotesFrame = New("Frame", {
     Name = "emotes",
@@ -6407,14 +6412,11 @@ local EmoteScroll = New("ScrollingFrame", {
     Position = UDim2.fromOffset(0, 76),
     ScrollBarThickness = 4,
     ScrollBarImageColor3 = C.Hot,
-    CanvasSize = UDim2.new(),
-    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    CanvasSize = UDim2.new(), -- set by Filter: as tall as the whole list, measured only once
     ScrollingDirection = Enum.ScrollingDirection.Y,
     Parent = EmotesFrame,
 }, {
-    -- as tall as the whole list, so the scroll bar is right even though only the
-    -- tiles on screen exist
-    New("Frame", { Name = "Spacer", BackgroundTransparency = 1, Size = UDim2.fromOffset(1, 0) }),
+    New("Frame", { Name = "Spacer", BackgroundTransparency = 1, Size = UDim2.fromOffset(1, 1) }), -- marks the top
     New("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 16) }),
 })
 
@@ -6495,20 +6497,27 @@ end
 local Filter
 local favMode = false
 local matches = {}
-local TileByEmote = {} -- [emote id] = tile
-local AllTiles = {}
 
--- A small pool of preview viewports moves between the tiles you can see.
--- The dancer models are built once and reused, and their animations are
--- stepped at 12 fps (a ViewportFrame only redraws when its model moves),
--- so scrolling stays smooth.
-local POOL_SIZE = 1 -- only the tile under your mouse plays live
-local Pool = {}
-local resolving = 0
+-- The grid. Only the tiles you can see exist: when a row scrolls out, its tiles are used again
+-- for the row coming in. While you scroll nothing is downloaded and nothing dances; the live
+-- dancer starts once your mouse rests on a tile.
+local G = {
+    bound = {},   -- [place in the list] = tile
+    free = {},    -- tiles waiting to be used again
+    seen = {},    -- [emote id] = true: its picture was loaded before
+    spacer = EmoteScroll:FindFirstChild("Spacer"),
+    ticket = 0,   -- goes up whenever the dancer has to stop
+    scrolled = 0, -- when you last scrolled
+    top = 0,
+}
 
-local function NewPoolEntry()
-    local model = MakeDancer()
-    if not model then return nil end
+-- one dancer for the whole page, built the first time it's needed
+function G.Dancer()
+    if G.entry or G.making then return G.entry end
+    G.making = true
+    local ok, model = pcall(MakeDancer)
+    G.making = false
+    if not ok or not model then return nil end
     local view = New("ViewportFrame", {
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 1, -26),
@@ -6523,74 +6532,82 @@ local function NewPoolEntry()
     model.Parent = world
     FrameCamera(cam, model)
     local hum = model:FindFirstChildOfClass("Humanoid")
-    local animator = hum and (hum:FindFirstChildOfClass("Animator") or New("Animator", { Parent = hum }))
-    local entry = { View = view, Model = model, Animator = animator, Time = 0 }
-    table.insert(Pool, entry)
-    return entry
-end
-
-local function StopEntryTrack(entry)
-    if entry.Track then
-        pcall(function()
-            entry.Track:Stop(0)
-            entry.Track:Destroy()
-        end)
-        entry.Track = nil
+    if not hum then
+        view:Destroy()
+        return nil
     end
+    G.entry = {
+        View = view,
+        Animator = hum:FindFirstChildOfClass("Animator") or New("Animator", { Parent = hum }),
+        Start = 0, Due = 0,
+    }
+    return G.entry
 end
 
-local function ReleaseDancer(t)
-    local entry = t.Entry
-    if not entry then return end
-    StopEntryTrack(entry)
-    entry.View.Parent = nil
-    entry.Owner = nil
-    t.Entry = nil
-    if t.Thumb then t.Thumb.Visible = true end
-end
-
-local function GiveDancer(t)
-    if t.Entry then return end
-    local entry
-    for _, e in ipairs(Pool) do
-        if not e.Owner then entry = e break end
+function G.Release()
+    G.ticket += 1
+    local entry, t = G.entry, G.owner
+    G.owner = nil
+    if entry then
+        if entry.Track then
+            local track = entry.Track
+            entry.Track = nil
+            pcall(function()
+                track:Stop(0)
+                track:Destroy()
+            end)
+        end
+        entry.View.Parent = nil
     end
-    if not entry and #Pool < POOL_SIZE then entry = NewPoolEntry() end
-    if not entry then return end
-    entry.Owner = t
-    t.Entry = entry
-    entry.View.Parent = t.Frame
-    t.Pop.Scale = 0.9
-    Tween(t.Pop, Pop, { Scale = 1 })
-    local e = t.Emote
+    if t then t.Thumb.Visible = true end
+end
+
+function G.Preview(t)
+    if G.owner == t then return end
+    G.Release()
+    G.owner = t
+    local my, e = G.ticket, t.Emote
+    local function Gone() return my ~= G.ticket or not Alive end
     task.spawn(function()
-        if not AnimCache[tostring(e.id)] then
-            -- don't flood roblox with asset loads
-            while resolving >= 2 do task.wait(0.05) end
-            if entry.Owner ~= t then return end
+        local first = not AnimCache[tostring(e.id)]
+        if first then -- one download at a time (after 8 seconds a stuck one is ignored)
+            while G.loading and os.clock() - G.loading < 8 do
+                task.wait(0.05)
+                if Gone() then return end
+            end
+            G.loading = os.clock()
         end
-        resolving += 1
         local id = ResolveAnim(e.id)
-        resolving -= 1
-        if entry.Owner ~= t then return end
-        if not id or not entry.Animator then
-            t.Status.Text = "NO PREVIEW"
-            return
-        end
+        if first then G.loading = nil end
+        while G.making do task.wait(0.05) end
+        if Gone() or not id then return end
+        local entry = G.Dancer()
+        if Gone() or not entry then return end -- its picture simply stays
         local anim = Instance.new("Animation")
         anim.AnimationId = id
         local ok, track = pcall(function() return entry.Animator:LoadAnimation(anim) end)
-        if ok and track and entry.Owner == t then
-            track.Looped = true
-            track:Play(0.1)
-            entry.Track = track
-            entry.Time = 0
-            t.Status.Text = ""
-        elseif ok and track then
-            track:Destroy()
-        end
+        if not ok or not track then return end
+        track.Looped = true
+        track:Play(0, 1, 0) -- speed 0: the loop below moves it
+        entry.Track, entry.Start, entry.Due = track, os.clock(), 0
     end)
 end
+
+-- moves the dancer 25 times a second. The little window is only drawn again when it moves
+Bind(RunService.Heartbeat, function()
+    local entry, t = G.entry, G.owner
+    if not (entry and t and entry.Track) or CurrentTab ~= "emotes" or not Holder.Visible then return end
+    local now = os.clock()
+    if now < entry.Due then return end
+    local length = entry.Track.Length
+    if length <= 0 then return end -- still loading
+    entry.Due = now + 0.04
+    entry.Track.TimePosition = (now - entry.Start) % length
+    if entry.View.Parent ~= t.Frame then
+        entry.View.Parent = t.Frame
+        t.Thumb.Visible = false
+    end
+end)
 
 local function SetStar(t)
     local fav = t.Emote and Favs[tostring(t.Emote.id)] ~= nil
@@ -6598,8 +6615,24 @@ local function SetStar(t)
     t.Star.ImageColor3 = fav and C.Bubble or C.Dim
 end
 
-local function NewTile(e)
-    local t = { Emote = e }
+function G.Light(t, on)
+    if t.Lit == on then return end
+    t.Lit = on
+    Tween(t.Frame, Quick, { BackgroundColor3 = on and C.Ink3 or C.Ink2 })
+    Tween(t.Stroke, Quick, { Thickness = on and 2 or 0 })
+    Tween(t.Pop, Quick, { Scale = on and 1.04 or 1 })
+end
+
+-- the mouse has rested on a tile and the list stands still: light it up and let it dance
+function G.Rest()
+    local t = G.hover
+    if not (t and t.Emote) or CurrentTab ~= "emotes" or os.clock() - G.scrolled < 0.15 then return end
+    G.Light(t, true)
+    G.Preview(t)
+end
+
+local function NewTile()
+    local t = { Lit = false }
     t.Frame = New("TextButton", {
         Text = "",
         AutoButtonColor = false,
@@ -6635,8 +6668,8 @@ local function NewTile(e)
         BackgroundColor3 = C.Hot, BorderSizePixel = 0,
         Size = UDim2.new(1, 0, 0, 12), ZIndex = 3, Parent = band,
     })
-    local nm = Label({
-        Text = string.upper(e.name),
+    t.Name = Label({
+        Text = "",
         TextColor3 = C.White,
         TextScaled = true,
         TextXAlignment = Enum.TextXAlignment.Center,
@@ -6647,17 +6680,7 @@ local function NewTile(e)
         ZIndex = 4,
         Parent = band,
     }, F.Display)
-    New("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 8, Parent = nm })
-    t.Status = Label({
-        Text = "",
-        TextColor3 = C.Dim,
-        TextSize = 12,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Size = UDim2.new(1, 0, 0, 18),
-        Position = UDim2.fromScale(0, 0.38),
-        ZIndex = 3,
-        Parent = t.Frame,
-    }, F.Bold)
+    New("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 8, Parent = t.Name })
     t.Star = New("ImageButton", {
         BackgroundTransparency = 1,
         Size = UDim2.fromOffset(18, 18),
@@ -6665,30 +6688,22 @@ local function NewTile(e)
         ZIndex = 4,
         Parent = t.Frame,
     })
-    SetStar(t)
     t.Frame.MouseEnter:Connect(function()
-        Tween(t.Frame, Quick, { BackgroundColor3 = C.Ink3 })
-        Tween(t.Stroke, Quick, { Thickness = 2 })
-        Tween(t.Pop, Quick, { Scale = 1.04 })
-        -- live preview on the hovered tile only
-        for _, entry in ipairs(Pool) do
-            if entry.Owner and entry.Owner ~= t then
-                entry.Owner.Thumb.Visible = true
-                ReleaseDancer(entry.Owner)
-            end
-        end
-        GiveDancer(t)
-        t.Thumb.Visible = false
+        G.hover = t
+        if os.clock() - G.scrolled < 0.15 then return end -- only passing by; G.Settle looks again
+        G.Light(t, true)
+        task.delay(0.2, function()
+            if G.hover == t then G.Rest() end
+        end)
     end)
     t.Frame.MouseLeave:Connect(function()
-        Tween(t.Frame, Quick, { BackgroundColor3 = C.Ink2 })
-        Tween(t.Stroke, Quick, { Thickness = 0 })
-        Tween(t.Pop, Quick, { Scale = 1 })
-        ReleaseDancer(t)
-        t.Thumb.Visible = true
-        t.Status.Text = ""
+        if G.hover == t then G.hover = nil end
+        G.Light(t, false)
+        if G.owner == t then G.Release() end
     end)
     t.Frame.MouseButton1Click:Connect(function()
+        local e = t.Emote
+        if not e then return end
         t.Pop.Scale = 0.9
         Tween(t.Pop, Pop, { Scale = 1 })
         task.spawn(function()
@@ -6701,48 +6716,81 @@ local function NewTile(e)
         end)
     end)
     t.Star.MouseButton1Click:Connect(function()
-        local key = tostring(e.id)
+        if not t.Emote then return end
+        local key = tostring(t.Emote.id)
         Favs[key] = (not Favs[key]) or nil
         WriteJSON("favorites.json", Favs)
         SetStar(t)
         if favMode then task.defer(function() Filter() end) end
     end)
-    TileByEmote[e.id] = t
-    table.insert(AllTiles, t)
     return t
 end
 
--- show the tiles you can see (plus two rows above and below), hide the rest.
--- A tile is only built the first time you scroll to it.
-local shownTiles = {}
+function G.Picture(t)
+    t.Waiting = false
+    G.seen[t.Emote.id] = true
+    t.Thumb.Image = "rbxthumb://type=Asset&id=" .. tostring(t.Emote.id) .. "&w=150&h=150"
+end
+
+-- puts emote number i on a tile
+function G.Fill(t, i, slow)
+    local e = matches[i]
+    if G.owner == t then G.Release() end
+    G.Light(t, false)
+    G.bound[i] = t
+    t.Frame.Position = UDim2.new(((i - 1) % COLS + 0.5) / COLS, -3, 0,
+        math.floor((i - 1) / COLS) * (TILE_H + 6) + TILE_H / 2)
+    if t.Emote ~= e then
+        t.Emote = e
+        t.Name.Text = string.upper(e.name)
+        if slow or G.seen[e.id] then
+            G.Picture(t)
+        else
+            t.Waiting = true -- flying past: its picture loads when the list stands still
+            t.Thumb.Image = ""
+        end
+    end
+    SetStar(t)
+    if not t.Frame.Visible then t.Frame.Visible = true end
+end
+
+-- shows the tiles you can see, plus one row above and below
 local function UpdateVisible()
     if CurrentTab ~= "emotes" then return end
-    local spacer = EmoteScroll:FindFirstChild("Spacer")
     local scale = math.max(FitScale.Scale, 0.01)
-    local top = math.max((EmoteScroll.AbsolutePosition.Y - spacer.AbsolutePosition.Y) / scale, 0)
-    local viewH = EmoteScroll.AbsoluteSize.Y / scale
     local rowH = TILE_H + 6
-    local firstRow = math.max(math.floor(top / rowH) - 2, 0)
-    local lastRow = math.floor((top + viewH) / rowH) + 2
-    local want = {}
-    for i = firstRow * COLS + 1, math.min(#matches, (lastRow + 1) * COLS) do
-        local e = matches[i]
-        local t = TileByEmote[e.id] or NewTile(e)
-        local col, row = (i - 1) % COLS, math.floor((i - 1) / COLS)
-        t.Frame.Position = UDim2.new((col + 0.5) / COLS, -3, 0, row * rowH + TILE_H / 2)
-        t.Frame.Visible = true
-        if t.Thumb.Image == "" then
-            t.Thumb.Image = "rbxthumb://type=Asset&id=" .. tostring(e.id) .. "&w=150&h=150"
+    local top = math.max((EmoteScroll.AbsolutePosition.Y - G.spacer.AbsolutePosition.Y) / scale, 0)
+    local slow = math.abs(top - G.top) < rowH / 2
+    G.top = top
+    local first = math.max(math.floor(top / rowH) - 1, 0) * COLS + 1
+    local last = math.min(#matches, (math.floor((top + EmoteScroll.AbsoluteSize.Y / scale) / rowH) + 2) * COLS)
+    for i, t in pairs(G.bound) do
+        if i < first or i > last or t.Emote ~= matches[i] then
+            G.bound[i] = nil
+            table.insert(G.free, t)
         end
-        want[t] = true
     end
-    for t in pairs(shownTiles) do
-        if not want[t] then
+    local made = 0
+    for i = first, last do
+        if not G.bound[i] then
+            local t = table.remove(G.free)
+            if not t then
+                if made >= 10 then -- the rest on the next frame, so opening the tab doesn't freeze
+                    task.delay(0, UpdateVisible)
+                    break
+                end
+                made += 1
+                t = NewTile()
+            end
+            G.Fill(t, i, slow)
+        end
+    end
+    for _, t in ipairs(G.free) do
+        if t.Frame.Visible then
+            if G.owner == t then G.Release() end
             t.Frame.Visible = false
-            ReleaseDancer(t)
         end
     end
-    shownTiles = want
 end
 
 Filter = function()
@@ -6753,19 +6801,36 @@ Filter = function()
             and (q == "" or string.lower(e.name):find(q, 1, true))
         if show then table.insert(matches, e) end
     end
-    EmoteScroll:FindFirstChild("Spacer").Size = UDim2.fromOffset(1, math.ceil(#matches / COLS) * (TILE_H + 6))
+    EmoteScroll.CanvasSize = UDim2.fromOffset(0, math.ceil(#matches / COLS) * (TILE_H + 6) + 20)
     CountLabel.Text = #matches .. ""
     EmoteScroll.CanvasPosition = Vector2.zero
     task.defer(UpdateVisible)
 end
 
--- while scrolling: refresh the visible tiles at most every 0.04 s
-local scrollBusy = false
+-- runs once per scroll, when the list has stood still for a moment
+function G.Settle()
+    if G.settling then return end
+    G.settling = true
+    task.spawn(function()
+        repeat task.wait(0.05) until os.clock() - G.scrolled >= 0.15
+        G.settling = false
+        UpdateVisible()
+        for _, t in pairs(G.bound) do
+            if t.Waiting then G.Picture(t) end
+        end
+        G.Rest()
+    end)
+end
+
+-- while scrolling: refresh the visible tiles at most every 0.03 s
 EmoteScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-    if scrollBusy then return end
-    scrollBusy = true
-    task.delay(0.04, function()
-        scrollBusy = false
+    G.scrolled = os.clock()
+    if G.owner then G.Release() end
+    G.Settle()
+    if G.busy then return end
+    G.busy = true
+    task.delay(0.03, function()
+        G.busy = false
         UpdateVisible()
     end)
 end)
@@ -6801,13 +6866,11 @@ OnTabOpen["emotes"] = function()
     end
 end
 OnTabClose["emotes"] = function()
-    for _, entry in ipairs(Pool) do
-        if entry.Owner then ReleaseDancer(entry.Owner) end
-    end
+    G.Release()
 end
 
 ------------------------------------------------------------
-end
+end)
 
 -- YOUR ANIMATIONS: Roblox's own animation packs on your own body. They're played by your character
 -- itself, and Roblox sends those to everyone, so other players see them too.
@@ -7275,7 +7338,7 @@ function Cx.BuildAnims()
 end
 Cx.BuildAnims()
 
-do
+Cx.Part(function()
 ------------------------------------------------------------
 -- ABOUT page (cogwheel)
 ------------------------------------------------------------
@@ -7402,7 +7465,7 @@ GearBtn.MouseButton1Click:Connect(function()
     SelectTab(CurrentTab == "about" and "home" or "about")
 end)
 
-end
+end)
 
 task.wait()
 -- side column, top to bottom

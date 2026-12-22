@@ -58,6 +58,8 @@ Your profile, the game and server you're in, and live ping and FPS.
 
 Search for a player and tap their name to open their profile. From there you can teleport to them, view them, sit on their head, ride on their back, stand beside them or copy their avatar. Tap **STOP COPY** to get your own look back. Only you see the copied avatar.
 
+**Free cam** is the first row of this tab. It moves the camera around without your character.
+
 ### Emotes
 
 541 emotes with search and favorites. Point at one to see it move. Five speeds, from reverse to hyper, each with its own key.
@@ -83,7 +85,6 @@ Only you see the shaders.
 | **Window size** | Small, normal or big. The window also fits your screen by itself |
 | **Loader color** | Pink, red, orange, green, teal, blue, purple or mono. The logo changes too |
 | **Sky floor** | Places a floor under your feet, anywhere |
-| **Free cam** | Moves the camera around without your character |
 | **FPS saver** | Fewer effects for a smoother game |
 | **Server hop and rejoin** | Pick another server from a list, or rejoin the one you're in |
 
