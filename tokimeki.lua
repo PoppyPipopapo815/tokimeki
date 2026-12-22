@@ -1330,19 +1330,22 @@ local function SearchBox(parent, placeholder, props)
         LayoutOrder = props.LayoutOrder or 0,
         Parent = parent,
     })
-    Shape(holder, C.White)
+    Shape(holder, C.Hot, { Position = UDim2.fromOffset(3, 3), ZIndex = 0 })
+    Shape(holder, C.Ink)
+    Shape(holder, C.Blush, { Size = UDim2.new(1, -8, 1, -4), Position = UDim2.fromOffset(4, 2), ZIndex = 2 })
     local box = New("TextBox", {
         Text = "",
         PlaceholderText = placeholder,
-        PlaceholderColor3 = C.Dim,
+        PlaceholderColor3 = C.Sub,
         TextColor3 = C.Ink,
         TextSize = 16,
         TextXAlignment = Enum.TextXAlignment.Left,
         ClearTextOnFocus = false,
+        ClipsDescendants = true,
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, -44, 1, 0),
-        Position = UDim2.fromOffset(22, 0),
-        ZIndex = 2,
+        Size = UDim2.new(1, -60, 1, 0),
+        Position = UDim2.fromOffset(32, 0),
+        ZIndex = 3,
         Parent = holder,
     })
     box.FontFace = F.Bold
@@ -1709,9 +1712,9 @@ local lastSafeCFrame = nil
 local phaseUntil = 0
 
 ------------------------------------------------------------
--- Players: spectate / ride / follow / teleport / copy avatar
+-- Players: spectate / ride / teleport / copy avatar
 ------------------------------------------------------------
-local spectating, riding, following = nil, nil, nil -- riding = { plr, mode }
+local spectating, riding = nil, nil -- riding = { plr, mode }
 local UpdateBars
 
 local function ResetCamera()
@@ -1760,21 +1763,7 @@ local function Ride(plr, mode)
         return
     end
     if Cx.flying then Cx.StopFly() end
-    following = nil
     riding = { plr = plr, mode = mode }
-    if UpdateBars then UpdateBars() end
-end
-
-local function StopFollow()
-    following = nil
-    local _, root, hum = GetParts()
-    if hum and root then hum:MoveTo(root.Position) end
-    if UpdateBars then UpdateBars() end
-end
-
-local function Follow(plr)
-    StopRide()
-    following = plr
     if UpdateBars then UpdateBars() end
 end
 
@@ -2157,7 +2146,6 @@ do
             StopFreecam()
         end
         StopRide()
-        if following then StopFollow() end
         pcall(function() RunService:UnbindFromRenderStep("CherryFly") end)
         Cx.flying = true
         S.Fly = true
@@ -3213,9 +3201,11 @@ do
         exposure = 0, brightness = 0, contrast = 0, saturation = 0,
         warmth = 0, bloom = 0, sunrays = 0, blur = 0, depth = 0,
         vignette = 0, halftone = 0,
-        miami = 0, -- purple-pink-orange sunset over the whole screen
+        glow = 0, glowtop = 270, glowlow = 25, -- sky glow: amount, and the hue at the top and bottom
+        tint = 0, tinthue = 320,               -- a color over everything: amount and hue
         strength = 1, -- scales the whole filter; presets keep it
     }
+    local BASE = table.clone(FX) -- every slider's resting value
     local stored = ReadJSON("shaders.json", nil)
     if type(stored) == "table" then
         for k, v in pairs(stored) do
@@ -3269,12 +3259,12 @@ do
         fx.cc.Brightness = FX.brightness * m
         fx.cc.Contrast = FX.contrast * m
         fx.cc.Saturation = math.max(FX.saturation * m, -1)
-        local miami = math.clamp(FX.miami * m, 0, 1)
+        local glow = math.clamp(FX.glow * m, 0, 1)
         local tint = Tint(math.clamp(FX.warmth * m, -1, 1))
-        local pink = WHITE:Lerp(Color3.fromRGB(255, 178, 238), miami)
-        fx.cc.TintColor = Color3.new(tint.R * pink.R, tint.G * pink.G, tint.B * pink.B)
+        local wash = WHITE:Lerp(Color3.fromHSV((FX.tinthue % 360) / 360, 0.45, 1), math.clamp(FX.tint * m, 0, 1))
+        fx.cc.TintColor = Color3.new(tint.R * wash.R, tint.G * wash.G, tint.B * wash.B)
         fx.bloom.Intensity = FX.bloom * m
-        fx.bloom.Threshold = math.max(1 - FX.bloom * m * 0.35, 0.2)
+        fx.bloom.Threshold = math.max(1.5 - FX.bloom * m * 0.6, 0.6) -- only bright things glow, not every white wall
         fx.rays.Intensity = FX.sunrays * m
         fx.blur.Size = FX.blur * m
         fx.dof.FarIntensity = math.clamp(FX.depth * m, 0, 1)
@@ -3283,7 +3273,7 @@ do
         fx.rays.Enabled = FX.sunrays * m > 0
         fx.blur.Enabled = FX.blur * m > 0
         fx.cc.Enabled = FX.brightness ~= 0 or FX.contrast ~= 0 or FX.saturation ~= 0 or FX.warmth ~= 0
-            or miami > 0
+            or FX.tint > 0
         -- vignette + half tone are drawn over the screen, under cherry's window
         if not fx.screen then
             fx.screen = New("Frame", {
@@ -3305,20 +3295,12 @@ do
                 local g = New("UIGradient", { Rotation = sd[3], Parent = e })
                 table.insert(fx.edges, { frame = e, grad = g })
             end
-            -- miami sky: deep purple on top, hot pink in the middle, orange at the bottom
+            -- sky glow: the top color fades into the bottom color (colors set below)
             fx.sky = New("Frame", {
                 BackgroundColor3 = WHITE, BorderSizePixel = 0,
                 Size = UDim2.fromScale(1, 1), ZIndex = 0, Parent = fx.screen,
             })
-            fx.skyFade = New("UIGradient", {
-                Rotation = 90, Parent = fx.sky,
-                Color = ColorSequence.new({
-                    ColorSequenceKeypoint.new(0, Color3.fromRGB(84, 28, 170)),
-                    ColorSequenceKeypoint.new(0.35, Color3.fromRGB(190, 45, 190)),
-                    ColorSequenceKeypoint.new(0.62, Color3.fromRGB(255, 70, 150)),
-                    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 150, 80)),
-                }),
-            })
+            fx.skyFade = New("UIGradient", { Rotation = 90, Parent = fx.sky })
             fx.dots = New("ImageLabel", {
                 Image = A.halftone, ImageColor3 = Color3.new(0, 0, 0),
                 ScaleType = Enum.ScaleType.Tile, TileSize = UDim2.fromOffset(10, 10),
@@ -3334,11 +3316,18 @@ do
                 NumberSequenceKeypoint.new(1, 1),
             })
         end
-        fx.sky.Visible = miami > 0
+        fx.sky.Visible = glow > 0
+        local h1, h2 = FX.glowtop % 360, FX.glowlow % 360
+        local turn = (h2 - h1 + 180) % 360 - 180 -- the short way around the color wheel
+        fx.skyFade.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromHSV(h1 / 360, 0.62, 0.72)),
+            ColorSequenceKeypoint.new(0.55, Color3.fromHSV(((h1 + turn * 0.8) % 360) / 360, 0.55, 0.92)),
+            ColorSequenceKeypoint.new(1, Color3.fromHSV(h2 / 360, 0.5, 1)),
+        })
         fx.skyFade.Transparency = NumberSequence.new({ -- strongest in the sky, light near the ground
-            NumberSequenceKeypoint.new(0, 1 - miami * 0.42),
-            NumberSequenceKeypoint.new(0.5, 1 - miami * 0.26),
-            NumberSequenceKeypoint.new(1, 1 - miami * 0.14),
+            NumberSequenceKeypoint.new(0, 1 - glow * 0.38),
+            NumberSequenceKeypoint.new(0.55, 1 - glow * 0.4),
+            NumberSequenceKeypoint.new(1, 1 - glow * 0.1),
         })
         fx.dots.Visible = FX.halftone * m > 0 and A.halftone ~= ""
         fx.dots.ImageTransparency = 1 - math.clamp(FX.halftone * m, 0, 1) * 0.55
@@ -3389,7 +3378,7 @@ do
 
     local function MarkPreset(chosen)
         for _, t in ipairs(presetTiles) do
-            if t.preset == chosen then
+            if chosen and t.preset == chosen then
                 TileColor(t.tile, C.Hot, C.White)
             else
                 TileColor(t.tile, C.Ink2, C.Ink)
@@ -3397,22 +3386,28 @@ do
         end
     end
 
-    -- seven looks, each pushed hard in its own direction so the difference is obvious
+    -- seven looks, kept soft: the mood comes from the light, not from heavy saturation.
+    -- Anything a look doesn't list stays at its resting value.
     local PRESETS = {
         { name = "normal", v = {} },
-        { name = "vivid", v = { saturation = 0.9, contrast = 0.35, bloom = 0.3 } },
-        { name = "noir", v = { saturation = -1, contrast = 0.6, vignette = 0.8 } },
-        { name = "sunset", v = { warmth = 1, saturation = 0.35, exposure = 0.2, bloom = 0.5, sunrays = 0.3 } },
-        { name = "miami", v = { miami = 1, saturation = 0.35, contrast = 0.15, bloom = 0.45, sunrays = 0.2, vignette = 0.3 } },
-        { name = "frost", v = { warmth = -1, saturation = -0.25, brightness = 0.04, contrast = 0.15, bloom = 0.35 } },
-        { name = "retro", v = { saturation = -0.55, warmth = 0.7, contrast = 0.3, vignette = 0.6, halftone = 0.7 } },
+        { name = "vivid", v = { saturation = 0.15, contrast = 0.1, bloom = 0.15 } },
+        { name = "noir", v = { saturation = -1, contrast = 0.25, vignette = 0.35, bloom = 0.15 } },
+        { name = "sunset", v = { warmth = 0.35, saturation = 0.04, contrast = 0.08, bloom = 0.3, sunrays = 0.08,
+            vignette = 0.06, glow = 1, glowtop = 285, glowlow = 30 } },
+        { name = "miami", v = { tint = 0.3, tinthue = 325, saturation = 0.06, contrast = 0.12, bloom = 0.35, sunrays = 0.05,
+            vignette = 0.08, glow = 1, glowtop = 272, glowlow = 340 } },
+        { name = "frost", v = { warmth = -0.25, saturation = -0.22, contrast = 0.06, brightness = 0.02, bloom = 0.25,
+            glow = 0.35, glowtop = 215, glowlow = 190 } },
+        { name = "retro", v = { warmth = 0.35, saturation = -0.25, contrast = -0.06, brightness = 0.02,
+            vignette = 0.2, glow = 0.4, glowtop = 25, glowlow = 45 } },
     }
 
     local function UsePreset(p)
         for k in pairs(FX) do
-            if k ~= "strength" then FX[k] = p.v[k] or 0 end
+            if k ~= "strength" then FX[k] = p.v[k] or BASE[k] end
         end
-        if FX.strength < 1 or p == PRESETS[1] then FX.strength = 1 end -- always visible; reset resets it too
+        if p.v.strength then FX.strength = p.v.strength end -- your own saved looks keep theirs
+        if not p.v.strength and (FX.strength < 1 or p == PRESETS[1]) then FX.strength = 1 end -- always visible; reset resets it too
         for _, draw in pairs(redraw) do draw() end
         TurnOn()
         MarkPreset(p)
@@ -3451,12 +3446,69 @@ do
         DepthShape(tile)
         table.insert(presetTiles, { tile = tile, preset = p })
     end
+    do
+        local saved = ReadJSON("myfilters.json", {})
+        if type(saved) ~= "table" then saved = {} end
+        local saving = false
+        Section(page, "my filters")
+        local saveRow = ButtonRow(page, "save my filter", "press save, then pick a slot", "SAVE", function() end)
+        local saveBtn = saveRow:FindFirstChildOfClass("TextButton")
+        local function SetSaving(on)
+            saving = on
+            saveBtn.Text = on and "CANCEL" or "SAVE"
+        end
+        saveBtn.MouseButton1Click:Connect(function()
+            SetSaving(not saving)
+            if saving then Notify("pick a slot") end
+        end)
+        local slots = New("Frame", {
+            BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            LayoutOrder = page.Next(), Parent = page.Frame,
+        }, {
+            New("UIGridLayout", {
+                CellSize = UDim2.fromOffset(132, 30), CellPadding = UDim2.fromOffset(10, 10),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }),
+            New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 6) }),
+        })
+        for i = 1, 3 do
+            local id = tostring(i)
+            local mine = { name = "my " .. id, v = {} }
+            local filled = type(saved[id]) == "table"
+            if filled then
+                for k in pairs(FX) do
+                    if type(saved[id][k]) == "number" then mine.v[k] = saved[id][k] end
+                end
+            end
+            local tile = Tile(slots, filled and "MY " .. id or id .. " · EMPTY", 132, false)
+            tile.LayoutOrder = i
+            DepthShape(tile)
+            local entry = { tile = tile, preset = filled and mine or nil }
+            table.insert(presetTiles, entry)
+            tile.MouseButton1Click:Connect(function()
+                if saving then
+                    SetSaving(false)
+                    mine.v = table.clone(FX)
+                    saved[id] = mine.v
+                    filled, entry.preset = true, mine
+                    tile.Text = "MY " .. id
+                    WriteJSON("myfilters.json", saved)
+                    MarkPreset(mine)
+                    Notify("saved to my " .. id)
+                elseif filled then
+                    UsePreset(mine)
+                else
+                    Notify("empty · press save first")
+                end
+            end)
+        end
+    end
     do -- light up the preset that matches the saved sliders
         local match
         for _, p in ipairs(PRESETS) do
             local same = true
             for k, v in pairs(FX) do
-                if k ~= "strength" and math.abs(v - (p.v[k] or 0)) > 0.001 then same = false break end
+                if k ~= "strength" and math.abs(v - (p.v[k] or BASE[k])) > 0.001 then same = false break end
             end
             if same then match = p end
         end
@@ -3468,7 +3520,8 @@ do
     -- signed sliders show a mark at zero, and a double-click puts it back to default.
     local function Slider(name, key, min, max, fmt, step, default)
         step = step or 0.01
-        default = default or 0
+        default = default or BASE[key] or 0
+        local rainbow = max == 360 -- a color slider: the track shows the colors themselves
         local row = New("Frame", {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 52),
@@ -3493,6 +3546,12 @@ do
             ZIndex = 3,
             Parent = track,
         })
+        if rainbow then
+            fill.Visible = false
+            local keys = {}
+            for i = 0, 6 do table.insert(keys, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV((i / 6) % 1, 0.7, 1))) end
+            New("UIGradient", { Color = ColorSequence.new(keys), Parent = track })
+        end
         local zeroA = math.clamp((0 - min) / (max - min), 0, 1)
         if min < 0 and max > 0 then
             New("Frame", { -- the zero mark
@@ -3588,6 +3647,9 @@ do
     local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
 
 
+    local HUES = { "red", "orange", "yellow", "lime", "green", "mint", "cyan", "sky", "blue", "purple", "magenta", "pink" }
+    local function Hue(v) return HUES[math.floor((v % 360) / 30 + 0.5) % 12 + 1] end
+
     Section(page, "adjust")
     -- double-click any slider to put it back
     Slider("strength", "strength", 0.5, 2, Percent, 0.05, 1)
@@ -3598,7 +3660,6 @@ do
     Slider("warmth", "warmth", -1, 1, function(v)
         return (v > 0 and "warm " or v < 0 and "cool " or "") .. Percent(math.abs(v))
     end, 0.02)
-    Slider("miami", "miami", 0, 1, Percent, 0.02)
     Slider("bloom", "bloom", 0, 1, Percent, 0.02)
     Slider("sun rays", "sunrays", 0, 0.4, function(v) return Percent(v / 0.4) end, 0.01)
     Slider("blur", "blur", 0, 8, function(v) return string.format("%.1f", v) end, 0.1)
@@ -3606,7 +3667,14 @@ do
     Slider("vignette", "vignette", 0, 1, Percent, 0.02)
     Slider("half tone", "halftone", 0, 1, Percent, 0.02)
 
-    ButtonRow(page, "reset", "all sliders to zero", "RESET", function()
+    Section(page, "colors")
+    Slider("sky glow", "glow", 0, 1, Percent, 0.02)
+    Slider("glow top", "glowtop", 0, 360, Hue, 5)
+    Slider("glow bottom", "glowlow", 0, 360, Hue, 5)
+    Slider("tint", "tint", 0, 1, Percent, 0.02)
+    Slider("tint color", "tinthue", 0, 360, Hue, 5)
+
+    ButtonRow(page, "reset", "all sliders to normal", "RESET", function()
         UsePreset(PRESETS[1])
     end)
 end
@@ -3927,11 +3995,9 @@ end
 
 local WatchBar, WatchLabel, WatchStop = ActiveBar(1)
 local RideBar, RideLabel, RideStop = ActiveBar(2)
-local FollowBar, FollowLabel, FollowStop = ActiveBar(3)
 RideStop.Text = "GET OFF"
 WatchStop.MouseButton1Click:Connect(StopSpectate)
 RideStop.MouseButton1Click:Connect(StopRide)
-FollowStop.MouseButton1Click:Connect(StopFollow)
 
 UpdateBars = function()
     WatchBar.Visible = spectating ~= nil
@@ -3943,8 +4009,6 @@ UpdateBars = function()
             or (riding.mode == "stand" and "STANDING BESIDE @" .. who)
             or ("ON @" .. who .. "'S BACK")
     end
-    FollowBar.Visible = following ~= nil
-    if following then FollowLabel.Text = "FOLLOWING @" .. string.upper(following.Name) end
     -- leave room under the list for the dock, without moving what you're looking at
     task.defer(function()
         local h = Dock.AbsoluteSize.Y / math.max(FitScale.Scale, 0.01)
@@ -4036,11 +4100,11 @@ do
         ZIndex = 21, Parent = panel,
     }, F.Bold)
     local info = {}
-    for i = 1, 3 do
+    for i = 1, 2 do
         info[i] = Label({
             Text = "", RichText = true, TextColor3 = C.Ink, TextSize = 13,
             TextTruncate = Enum.TextTruncate.AtEnd,
-            Size = UDim2.new(1, -134, 0, 16), Position = UDim2.fromOffset(120, 82 + i * 18),
+            Size = UDim2.new(1, -134, 0, 16), Position = UDim2.fromOffset(120, 84 + i * 20),
             ZIndex = 21, Parent = panel,
         }, F.Body)
     end
@@ -4103,7 +4167,6 @@ do
         local joined = os.date("%b %d, %Y", os.time() - days * 86400)
         info[1].Text = Line("USER ID", tostring(plr.UserId))
         info[2].Text = Line("JOINED", joined .. "  ·  " .. days .. " days")
-        info[3].Text = Line("TEAM", plr.Team and plr.Team.Name or "none")
         shot.Image = ""
         task.spawn(function()
             local ok, img = pcall(function()
@@ -4125,12 +4188,7 @@ do
             Action(4, "RIDE ON BACK", function() Ride(plr, "back") end)
             Action(5, "STAND", function() Ride(plr, "stand") end)
         end
-        if following == plr then
-            Action(6, "STOP FOLLOW", StopFollow, true)
-        else
-            Action(6, "FOLLOW", function() Follow(plr) end)
-        end
-        Action(7, "COPY AVATAR", function() CopyAvatar(plr) end)
+        Action(6, "COPY AVATAR", function() CopyAvatar(plr) end)
     end
 
     function Cx.OpenTarget(plr)
@@ -4203,8 +4261,8 @@ local function MakeRow(plr)
     }, { Round(10) })
 
     local avatar = New("ImageLabel", {
-        Size = UDim2.fromOffset(38, 38),
-        Position = UDim2.fromOffset(8, 6),
+        Size = UDim2.fromOffset(34, 34),
+        Position = UDim2.fromOffset(22, 8),
         BackgroundColor3 = C.Pink2,
         BorderSizePixel = 0,
         ZIndex = 2,
@@ -4231,7 +4289,7 @@ local function MakeRow(plr)
         TextSize = 20,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Size = UDim2.new(1, -120, 0, 22),
-        Position = UDim2.fromOffset(56, 4),
+        Position = UDim2.fromOffset(66, 4),
         ZIndex = 2,
         Parent = row,
     }, F.Display)
@@ -4241,7 +4299,7 @@ local function MakeRow(plr)
         TextSize = 14,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Size = UDim2.new(1, -120, 0, 18),
-        Position = UDim2.fromOffset(56, 26),
+        Position = UDim2.fromOffset(66, 26),
         ZIndex = 2,
         Parent = row,
     }, F.Body)
@@ -4298,7 +4356,6 @@ end)
 Bind(Players.PlayerRemoving, function(plr)
     if spectating == plr then StopSpectate() end
     if riding and riding.plr == plr then StopRide() end
-    if following == plr then StopFollow() end
     task.defer(RefreshList)
 end)
 OnTabOpen["players"] = RefreshList
@@ -5237,7 +5294,7 @@ Bind(RunService.Stepped, Cx.Timed(function()
 end))
 
 -- after physics
-local slowTimer, followTimer = 0, 0
+local slowTimer = 0
 Bind(RunService.Heartbeat, Cx.Timed(function(dt)
     if spectating then
         if not spectating.Parent then
@@ -5276,24 +5333,6 @@ Bind(RunService.Heartbeat, Cx.Timed(function(dt)
             if riding.mode ~= "stand" and not hum.Sit then hum.Sit = true end
         end
         return
-    end
-
-    -- following someone
-    if following then
-        followTimer += dt
-        if followTimer > 0.2 then
-            followTimer = 0
-            local troot = following.Character and following.Character:FindFirstChild("HumanoidRootPart")
-            if troot then
-                local goal = (troot.CFrame * CFrame.new(0, 0, 4)).Position
-                if (goal - root.Position).Magnitude > 40 then
-                    root.CFrame = CFrame.new(goal)
-                    lastSafeCFrame = root.CFrame
-                elseif (goal - root.Position).Magnitude > 3 then
-                    hum:MoveTo(goal)
-                end
-            end
-        end
     end
 
     if fc.anchored or Cx.flying or IsSitting(char, root, hum) then return end
@@ -5338,7 +5377,6 @@ local function Cleanup()
     pcall(function() RunService:UnbindFromRenderStep("CherryResetHide") end)
     StopRide()
     StopSpectate()
-    following = nil
     if S.Freecam then StopFreecam() end
     Cx.StopFly()
     Cx.walk, Cx.jump = nil, nil
