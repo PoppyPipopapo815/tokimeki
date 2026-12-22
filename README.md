@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/emblem.png" alt="TokiMeki Loader emblem" width="150">
+<img src="assets/emblem.png" alt="TokiMeki Loader logo" width="220">
 
 # TokiMeki Loader
 
@@ -22,17 +22,74 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/PoppyPipopapo815/toki
 
 The first run downloads the images and the emote list, so it takes a little longer. Running the same line later always gives you the newest version.
 
-## Features
+## <img src="assets/emblem.png" alt="" width="32" align="top"> Features
 
-| Tab | What it does |
+Everything is in one window with nine tabs.
+
+### Home
+
+Your profile, the game and server you're in, and live ping and FPS.
+
+### Protect
+
+| Feature | What it does |
 | --- | --- |
-| **Protect** | Shield against kill parts, the void and ragdoll, anti-fling and anti-AFK. Extra switches for anti-teleport, anti-trap, anti-spam and auto rejoin |
-| **Character** | Slow walk, fly, walk speed, jump power, respawn checkpoint and a double-click teleport tool |
-| **Players** | Player profiles with view, teleport, ride and copy avatar |
-| **Emotes** | 541 emotes with search, favorites and speed keys you can change |
-| **Animation** | 20 animation styles for walk, run, fall, jump, swim, climb and idle. Mix them freely; other players see them too (R15 only) |
-| **Shaders** | Five moving skies (Sunset, Golden, Cherry, Lavender, Aurora) and color wheels for grading, only on your screen |
-| **Misc** | Window size (it fits your screen by itself, phones included), eight loader colors that also recolor the logo, sky floor, free cam, FPS saver and server hop |
+| **Shield** | Blocks kill parts, the void and ragdoll |
+| **Anti-fling** | Stops other players from pushing or spinning you |
+| **Anti-AFK** | Makes a small hop every 4 minutes while you're away, so you aren't kicked for idling |
+| **Unstick** | Frees you when you're stuck |
+| **Anti-teleport** | Stops others from taking or moving you. Your own seats and teleports still work |
+| **Anti-trap** | Frees you when someone grabs you |
+| **Anti-spam** | Softens loud sounds and hides big effects |
+| **Auto rejoin** | Brings you back after a disconnect |
+
+### Character
+
+| Feature | What it does |
+| --- | --- |
+| **Walk** | Walk slowly instead of running, with a key you can change |
+| **Walk speed and jump power** | Set your own numbers, or leave them blank for the game's default |
+| **Fly** | Fly at the speed you choose, and stay in the air when you stop |
+| **Quick reset** | Respawn right where you're standing |
+| **Checkpoint** | Save a spot and respawn there after dying |
+| **Teleport tool** | Hold it and double-click a spot to go there |
+
+### Players
+
+Search for a player and tap their name to open their profile. From there you can teleport to them, view them, sit on their head, ride on their back, stand beside them or copy their avatar.
+
+### Emotes
+
+541 emotes with search and favorites. Point at one to see it move. Five speeds, from reverse to hyper, each with its own key.
+
+### Animation
+
+20 styles for walk, run, fall, jump, swim, climb and idle. Use a full set or mix them. Other players see them too. Needs an R15 avatar.
+
+### Shaders
+
+| Feature | What it does |
+| --- | --- |
+| **Skies** | Sunset, Golden, Cherry, Lavender and Aurora, with drifting clouds and stars |
+| **Color grade** | Color wheels for lift, gamma, gain and offset, plus contrast, saturation and temperature |
+| **Hold compare** | Hold it to see the game without your changes |
+
+Only you see the shaders.
+
+### Misc
+
+| Feature | What it does |
+| --- | --- |
+| **Window size** | Small, normal or big. The window also fits your screen by itself |
+| **Loader color** | Pink, red, orange, green, teal, blue, purple or mono. The logo changes too |
+| **Sky floor** | Places a floor under your feet, anywhere |
+| **Free cam** | Moves the camera around without your character |
+| **FPS saver** | Fewer effects for a smoother game |
+| **Server hop and rejoin** | Pick another server from a list, or rejoin the one you're in |
+
+### About
+
+The loader's version and who made it.
 
 ## Controls
 
