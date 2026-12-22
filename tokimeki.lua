@@ -2076,6 +2076,22 @@ local function RootAboveFeet(model, root)
     return low and (root.Position.Y - low) or nil
 end
 
+-- pair your joints with theirs by name (newer bodies use AnimationConstraint instead of Motor6D)
+function Cx.IsJoint(m)
+    return m:IsA("Motor6D") or m:IsA("AnimationConstraint")
+end
+function Cx.PairJoints(list, model)
+    local out = {}
+    for _, m in ipairs(list) do
+        if Cx.IsJoint(m) and m.Parent then
+            local part = model:FindFirstChild(m.Parent.Name, true)
+            local theirs = part and part:FindFirstChild(m.Name)
+            if theirs and Cx.IsJoint(theirs) then table.insert(out, { m, theirs }) end
+        end
+    end
+    return out
+end
+
 local function StartMirror()
     StopMirror()
     local char = Player.Character
@@ -2098,21 +2114,15 @@ local function StartMirror()
     model.Name = "CherryMirror"
     model.Parent = workspace
 
-    -- pair your joints with theirs by name
-    local pairsList = {}
-    for _, m in ipairs(char:GetDescendants()) do
-        if m:IsA("Motor6D") and m.Parent then
-            local part = model:FindFirstChild(m.Parent.Name, true)
-            local theirs = part and part:FindFirstChild(m.Name)
-            if theirs and theirs:IsA("Motor6D") then
-                table.insert(pairsList, { m, theirs })
-            end
-        end
+    local want = 0
+    for _, m in ipairs(model:GetDescendants()) do
+        if Cx.IsJoint(m) then want += 1 end
     end
     mirror = {
         model = model,
         root = root,
-        pairs = pairsList,
+        pairs = Cx.PairJoints(char:GetDescendants(), model),
+        want = want,
         dh = RootHeight(model) - RootHeight(char),
     }
     local measureAt = 0
@@ -2124,6 +2134,13 @@ local function StartMirror()
         measureAt -= dt
         if measureAt <= 0 then
             measureAt = 0.25
+            -- a bomb broke your joints and they were built again: follow the new ones,
+            -- or the copy stays stuck in one pose while you walk
+            local stale = #mirror.pairs < mirror.want
+            for _, pr in ipairs(mirror.pairs) do
+                if not pr[1]:IsDescendantOf(c) then stale = true end
+            end
+            if stale then mirror.pairs = Cx.PairJoints(Cx.Body(c).others, mirror.model) end
             local theirs = RootAboveFeet(mirror.model, mirror.root)
             local mine = RootAboveFeet(c, r)
             if theirs and mine then
@@ -2140,17 +2157,42 @@ local function StartMirror()
     return true
 end
 
+-- takes the copied clothes off and puts your own back on
+function Cx.UndressCopy()
+    local own = Cx.ownLook
+    Cx.ownLook = nil
+    if not own then return end
+    for _, c in ipairs(own.copies) do c:Destroy() end
+    local hum = own.char.Parent and own.char:FindFirstChildOfClass("Humanoid")
+    for _, d in ipairs(own.mine) do
+        if not hum then
+            d:Destroy() -- that body is gone; the new one came with its own clothes
+        else
+            pcall(function()
+                if d:IsA("Accessory") then hum:AddAccessory(d) else d.Parent = own.char end
+            end)
+        end
+    end
+end
+
 -- fallback for when the rigs don't match (R6 vs R15): clothes + accessories only
 local function ApplyLookOnly(tchar)
     local char = Player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not (char and hum) then return end
+    Cx.UndressCopy()
+    local own = { char = char, mine = {}, copies = {} }
     for _, d in ipairs(char:GetChildren()) do
-        if LookClasses[d.ClassName] then d:Destroy() end
+        if LookClasses[d.ClassName] then
+            table.insert(own.mine, d)
+            d.Parent = nil
+        end
     end
+    Cx.ownLook = own
     for _, d in ipairs(tchar:GetChildren()) do
         if LookClasses[d.ClassName] then
             local c = d:Clone()
+            table.insert(own.copies, c)
             if c:IsA("Accessory") then
                 pcall(function() hum:AddAccessory(c) end)
             else
@@ -2182,6 +2224,8 @@ local function CopyAvatar(plr)
     StripClone(clone)
     if copiedTemplate then copiedTemplate:Destroy() end
     copiedTemplate = clone
+    Cx.UndressCopy()
+    Cx.wearing = plr.UserId
     ApplyLook()
     if RememberCopy then pcall(RememberCopy, plr) end
     Notify("wearing @" .. plr.Name)
@@ -2191,6 +2235,8 @@ local function ClearLook()
     StopMirror()
     if copiedTemplate then copiedTemplate:Destroy() end
     copiedTemplate = nil
+    Cx.wearing = nil
+    Cx.UndressCopy()
     Notify("back to your own avatar")
 end
 
@@ -5931,7 +5977,13 @@ do
             Action(4, "RIDE ON BACK", function() Ride(plr, "back") end)
             Action(5, "STAND", function() Ride(plr, "stand") end)
         end
-        Action(6, "COPY AVATAR", function() CopyAvatar(plr) end)
+        -- tap again to get your own look back. If the one you copied left the server,
+        -- anyone's profile can do it
+        if Cx.wearing and (Cx.wearing == plr.UserId or not Players:GetPlayerByUserId(Cx.wearing)) then
+            Action(6, "STOP COPY", ClearLook, true)
+        else
+            Action(6, "COPY AVATAR", function() CopyAvatar(plr) end)
+        end
     end
 
     function Cx.OpenTarget(plr)
@@ -7719,6 +7771,7 @@ local function Cleanup()
     env.CherryLoader_Shaders = nil
     StopEmote()
     StopMirror()
+    pcall(Cx.UndressCopy)
     if copiedTemplate then copiedTemplate:Destroy() end
     if cacheDirty then WriteJSON("animcache.json", AnimCache) end
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end

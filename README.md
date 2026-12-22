@@ -56,7 +56,7 @@ Your profile, the game and server you're in, and live ping and FPS.
 
 ### Players
 
-Search for a player and tap their name to open their profile. From there you can teleport to them, view them, sit on their head, ride on their back, stand beside them or copy their avatar.
+Search for a player and tap their name to open their profile. From there you can teleport to them, view them, sit on their head, ride on their back, stand beside them or copy their avatar. Tap **STOP COPY** to get your own look back. Only you see the copied avatar.
 
 ### Emotes
 
