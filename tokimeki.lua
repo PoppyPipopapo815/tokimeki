@@ -61,7 +61,7 @@ local S = {
 -- Fly, walk speed, checkpoint and the other extra tools keep their state and
 -- functions in this one table: Luau allows only 200 locals in the main chunk.
 local Cx = {
-    version = "1.5",
+    version = "1.5", build = 60,
     defaultFallY = workspace.FallenPartsDestroyHeight, -- read before void protection changes it
     flying = false,
     flySpeed = 50,
@@ -373,7 +373,7 @@ local function Paint(shape, color, animate)
 end
 
 -- tilted "ransom note" tile button
-local TileChips = setmetatable({}, { __mode = "k" })
+local TileChips = {}
 
 local function TileColor(b, bg, fg)
     local t = TileChips[b]
@@ -1088,7 +1088,8 @@ Bind(GUI:GetPropertyChangedSignal("AbsoluteSize"), Refit)
 local function WatchViewport()
     local cam = workspace.CurrentCamera
     if cam then
-        Bind(cam:GetPropertyChangedSignal("ViewportSize"), Refit)
+        if Cx.viewConn then Cx.viewConn:Disconnect() end
+        Cx.viewConn = Bind(cam:GetPropertyChangedSignal("ViewportSize"), Refit)
     end
 end
 WatchViewport()
@@ -1591,9 +1592,32 @@ local ThreatWords = {
     "fish", "hammer", "laser", "trap",
 }
 
-local NoCollided = setmetatable({}, { __mode = "k" })  -- other players' parts (anti-fling)
-local Touchless = setmetatable({}, { __mode = "k" })   -- my parts (full ghost)
-local Ghosted = setmetatable({}, { __mode = "k" })     -- threats made pass-through
+-- Everything changed on your screen is written down so it can be put back. These lists hold on to what's
+-- in them: with a weak list Roblox may forget a part that's still there, and it would stay changed for
+-- good. What left the game is taken out here instead, one list a second.
+Cx.kept = {}
+function Cx.Keep(undo)
+    local list = {}
+    table.insert(Cx.kept, { list = list, undo = undo })
+    return list
+end
+task.spawn(function()
+    local turn = 0
+    while Alive do
+        task.wait(1)
+        turn = turn % math.max(#Cx.kept, 1) + 1
+        local k = Cx.kept[turn]
+        for o, was in pairs(k and k.list or {}) do
+            if not o:IsDescendantOf(game) then
+                k.list[o] = nil
+                if k.undo then pcall(k.undo, o, was) end -- the game may use it again later
+            end
+        end
+    end
+end)
+local NoCollided = Cx.Keep(function(p) p.CanCollide = true end) -- other players' parts (anti-fling)
+local Touchless = Cx.Keep(function(p) p.CanTouch = true end)    -- my parts (full ghost)
+local Ghosted = Cx.Keep(function(p, was) p.CanCollide, p.CanTouch = was[1], was[2] end) -- threats made pass-through
 
 local function RestoreCollisions()
     for part in pairs(NoCollided) do
@@ -1740,7 +1764,7 @@ end
 
 -- a body's parts, listed once and reused. The list is rebuilt when something is
 -- added to the body (a tool, an accessory) and about twice a second anyway.
-Cx.bodies = setmetatable({}, { __mode = "k" })
+Cx.bodies = Cx.Keep(function(_, e) e.conn:Disconnect() end)
 function Cx.Body(char)
     local e = Cx.bodies[char]
     local now = os.clock()
@@ -1748,7 +1772,7 @@ function Cx.Body(char)
     if not e then
         e = {}
         Cx.bodies[char] = e
-        Bind(char.ChildAdded, function() e.at = 0 end)
+        e.conn = char.ChildAdded:Connect(function() e.at = 0 end)
     end
     e.at = now + 0.5 + math.random() * 0.2 -- spread out, so not every body lands on one frame
     e.parts, e.others, e.decals, e.legs = {}, {}, {}, {}
@@ -1783,7 +1807,7 @@ end
 
 -- remember your body's joints so a bomb or hit that breaks them can be undone
 local JointSnap = {}
-Cx.jointWas = setmetatable({}, { __mode = "k" }) -- how the newer joints were set while you were fine
+Cx.jointWas = Cx.Keep() -- how the newer joints were set while you were fine
 local function SnapshotJoints(char)
     table.clear(JointSnap)
     for _, m in ipairs(char:GetDescendants()) do
@@ -1851,7 +1875,7 @@ end
 
 -- did YOU grab them (with your own item), or did they grab you? Decided when a joint is
 -- first seen and remembered, so your own grabs are never undone.
-Cx.jointMine = setmetatable({}, { __mode = "k" })
+Cx.jointMine = Cx.Keep()
 function Cx.IsMyGrab(j, char, mySide, other)
     local known = Cx.jointMine[j]
     if known ~= nil then return known end
@@ -2301,7 +2325,8 @@ local function QuickReset()
     -- hide the old body so you don't watch it fall apart while the game respawns you
     StopMirror()
     SetMineHidden(char, true)
-    local hideUntil = os.clock() + 12 -- if the game never respawns you, don't keep doing this forever
+    local wait = math.max(12, Players.RespawnTime + 4)
+    local hideUntil = os.clock() + wait -- if the game never respawns you, don't keep doing this forever
     RunService:BindToRenderStep("CherryResetHide", Enum.RenderPriority.Camera.Value + 2, function()
         if not char.Parent or os.clock() > hideUntil then
             pcall(function() RunService:UnbindFromRenderStep("CherryResetHide") end)
@@ -2310,9 +2335,21 @@ local function QuickReset()
         SetMineHidden(char, true)
     end)
     local conn
-    conn = Player.CharacterAdded:Connect(function()
+    conn = Bind(Player.CharacterAdded, function()
         conn:Disconnect()
         pcall(function() RunService:UnbindFromRenderStep("CherryResetHide") end)
+    end)
+    task.delay(wait + 0.2, function()
+        if not Alive or not resetting or Player.Character ~= char or not char.Parent then return end
+        -- still the same body: this game said no. Back to normal, or your protection would stay off
+        conn:Disconnect()
+        resetting, returnTo, Cx.quickResetting = false, nil, false
+        SetMineHidden(char, false)
+        ApplyFallStates(hum, S.Shield)
+        hum.Health = hum.MaxHealth
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+        ApplyLook()
+        Notify("this game doesn't let you reset")
     end)
     ApplyFallStates(hum, false)
     hum.Health = 0
@@ -2514,11 +2551,40 @@ Bind(RunService.Heartbeat, function()
     end
 end)
 
+-- what the game itself gave this body, so "blank" and closing the menu really go back to it
+function Cx.Own(hum)
+    if not (Cx.own and Cx.own.hum == hum) then
+        Cx.own = { hum = hum, walk = hum.WalkSpeed, power = hum.UseJumpPower, jump = hum.JumpPower, height = hum.JumpHeight }
+    end
+    return Cx.own
+end
 function Cx.ApplyMove(hum)
+    Cx.Own(hum)
     if Cx.walk then hum.WalkSpeed = Cx.walk end
     if Cx.jump then
         hum.UseJumpPower = true
         hum.JumpPower = Cx.jump
+    end
+end
+function Cx.SetWalk(n)
+    local _, _, hum = GetParts()
+    local own = hum and Cx.Own(hum)
+    if own and not Cx.walk then own.walk = hum.WalkSpeed end
+    Cx.walk = n
+    if own then hum.WalkSpeed = n or own.walk end
+end
+function Cx.SetJump(n)
+    local _, _, hum = GetParts()
+    local own = hum and Cx.Own(hum)
+    if own and not Cx.jump then own.power, own.jump, own.height = hum.UseJumpPower, hum.JumpPower, hum.JumpHeight end
+    local was = Cx.jump
+    Cx.jump = n
+    if not own then return end
+    if n then
+        hum.UseJumpPower = true
+        hum.JumpPower = n
+    elseif was then
+        hum.JumpPower, hum.JumpHeight, hum.UseJumpPower = own.jump, own.height, own.power
     end
 end
 
@@ -2963,10 +3029,16 @@ local function SetupCharacter(char)
     Cx.SetVoidSafe(S.Shield)
     Cx.ApplyGod(hum)
     table.insert(CharConnections, hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
-        if Cx.walk and hum.WalkSpeed ~= Cx.walk then hum.WalkSpeed = Cx.walk end
+        if Cx.walk and hum.WalkSpeed ~= Cx.walk then
+            Cx.Own(hum).walk = hum.WalkSpeed -- the game's newest number, for when you clear yours
+            hum.WalkSpeed = Cx.walk
+        end
     end))
     table.insert(CharConnections, hum:GetPropertyChangedSignal("JumpPower"):Connect(function()
-        if Cx.jump and hum.JumpPower ~= Cx.jump then hum.JumpPower = Cx.jump end
+        if Cx.jump and hum.JumpPower ~= Cx.jump then
+            Cx.Own(hum).jump = hum.JumpPower
+            hum.JumpPower = Cx.jump
+        end
     end))
     task.delay(1, function()
         if char.Parent then
@@ -3054,7 +3126,8 @@ local function SetupCharacter(char)
         local target = back + Vector3.new(0, 3, 0)
         root.CFrame = target
         root.AssemblyLinearVelocity = Vector3.zero
-        workspace.CurrentCamera.CFrame = target * CFrame.new(0, 2, 10)
+        local cam = workspace.CurrentCamera -- you keep looking the way you looked
+        cam.CFrame = CFrame.new(target.Position) * cam.CFrame.Rotation * CFrame.new(0, 2, 10)
         lastSafeCFrame = target
         -- for the next 3 seconds, if the game throws you to spawn (a big jump in one
         -- step), put you straight back. Walking away yourself isn't a big jump, so it's left alone.
@@ -3171,7 +3244,9 @@ local function StartRemoteSpy()
         end
     end
     for _, r in ipairs(game:GetDescendants()) do pcall(Hook, r) end
-    Bind(game.DescendantAdded, function(r) pcall(Hook, r) end)
+    Bind(game.DescendantAdded, function(r)
+        if r.ClassName == "RemoteEvent" then pcall(Hook, r) end
+    end)
 end
 
 ------------------------------------------------------------
@@ -3380,7 +3455,7 @@ Cx.Part(function()
 
     -- anti-spam: caps loud sounds and hides huge signs, heavy or giant particles, blinding lights,
     -- giant beams, trails, fire and smoke that other players carry. What was changed is remembered, so switching it off undoes it.
-    local tamed = setmetatable({}, { __mode = "k" }) -- [object] = { property, old value }
+    local tamed = Cx.Keep(function(o, was) o[was[1]] = was[2] end) -- [object] = { property, old value }
     local function Tame(o, prop, value)
         if not tamed[o] then tamed[o] = { prop, o[prop] } end
         o[prop] = value
@@ -3582,7 +3657,7 @@ function Cx.GameMoves(char, from, pos)
 end
 
 -- did other players jump far too? Then it's the game moving everyone.
-Cx.otherSpots = setmetatable({}, { __mode = "k" }) -- [their root] = position
+Cx.otherSpots = Cx.Keep() -- [their root] = position
 function Cx.WatchOthers(root)
     local moved, seen = 0, 0
     for _, plr in ipairs(Players:GetPlayers()) do
@@ -3886,18 +3961,11 @@ do
     keyBtn = row:FindFirstChildOfClass("TextButton")
 end
 Cx.NumberRow(Pages.character, "walk speed", "blank = game default", "16", function(n)
-    Cx.walk = n
-    local _, _, hum = GetParts()
-    if hum then hum.WalkSpeed = n or 16 end
+    Cx.SetWalk(n)
     Notify(n and ("walk speed " .. n) or "walk speed back to default")
 end)
 Cx.NumberRow(Pages.character, "jump power", "blank = game default", "50", function(n)
-    Cx.jump = n
-    local _, _, hum = GetParts()
-    if hum then
-        hum.UseJumpPower = true
-        hum.JumpPower = n or 50
-    end
+    Cx.SetJump(n)
     Notify(n and ("jump power " .. n) or "jump power back to default")
 end)
 ToggleRow(Pages.character, "fly", "wasd · space up · ctrl down", "Fly", function(on)
@@ -3994,23 +4062,6 @@ do
     end)
     Bind(Player.CharacterAdded, function()
         if S.TpTool then task.wait(0.5) Give() end
-    end)
-    -- disabled: the hotbar's own number key already equips it (see the note on turn-on)
-    Bind(UIS.InputBegan, function(input, processed)
-        if true then return end
-        if processed or not S.TpTool or UIS:GetFocusedTextBox() then return end
-        if input.KeyCode ~= Enum.KeyCode.Zero then return end
-        local char, _, hum = GetParts()
-        if not (char and hum) then return end
-        local held = char:FindFirstChildOfClass("Tool")
-        if held and held:GetAttribute("CherryTp") then
-            hum:UnequipTools()
-        else
-            local bp = Player:FindFirstChildOfClass("Backpack")
-            for _, t in ipairs(bp and bp:GetChildren() or {}) do
-                if t:IsA("Tool") and t:GetAttribute("CherryTp") then hum:EquipTool(t) break end
-            end
-        end
     end)
 end
 -- color theme: recolors the open window right away and saves the pick
@@ -4449,8 +4500,20 @@ function Cx.BuildShaders()
                 end)
                 ready = true
             end)
-            local t0 = os.clock()
-            while not ready and os.clock() - t0 < 4 do task.wait() end
+            local t0, told = os.clock(), false
+            while not ready and os.clock() - t0 < 4 do
+                task.wait()
+                if not told and os.clock() - t0 > 0.7 and SKIES[FX.sky] == sky then
+                    told = true
+                    Notify("loading " .. sky.name .. "...")
+                end
+            end
+            task.spawn(function() -- skyload.json: how many seconds each sky took, to find slow ones
+                while not ready and os.clock() - t0 < 60 do task.wait(0.1) end
+                Cx.skyTook = Cx.skyTook or {}
+                Cx.skyTook[sky.name] = math.floor((os.clock() - t0) * 10) / 10
+                WriteJSON("skyload.json", Cx.skyTook)
+            end)
             sky.face = face
             if S.Shaders and SKIES[FX.sky] == sky then Apply() end
         end)
@@ -4903,7 +4966,7 @@ function Cx.BuildShaders()
 
     -- WINDOWS: shiny parts mirror the sky, so our sky would be painted on every window.
     -- Their reflection is off while a sky of ours is on, and comes back after.
-    local shiny = setmetatable({}, { __mode = "k" })
+    local shiny = Cx.Keep(function(o, was) o.Reflectance = was end)
     local matte = false
     local function Dull(o)
         if o:IsA("BasePart") and o.Reflectance > 0 then
@@ -5605,8 +5668,11 @@ Cx.Part(function()
 
     -- fps saver: hides particles, textures and shadows on your screen only
     Section(Pages.misc, "performance")
-    local saved = {}       -- [instance] = { prop = original }
+    local saved = Cx.Keep(function(o, props) -- [instance] = { prop = original }
+        for prop, v in pairs(props) do o[prop] = v end
+    end)
     local fpsConn
+    local fpsTurn = 0
     local FxClasses = { ParticleEmitter = true, Trail = true, Smoke = true, Fire = true, Sparkles = true, Beam = true }
     local function Remember(o, prop, value)
         saved[o] = saved[o] or {}
@@ -5624,6 +5690,9 @@ Cx.Part(function()
         end
     end
     local function SetFpsSaver(on)
+        fpsTurn += 1
+        local my = fpsTurn -- switched again while it's still going through the map: the older turn stops
+        if fpsConn then fpsConn:Disconnect() fpsConn = nil end
         if on then
             Remember(Lighting, "GlobalShadows", false)
             for _, fx in ipairs(Lighting:GetChildren()) do
@@ -5632,15 +5701,17 @@ Cx.Part(function()
             local all = workspace:GetDescendants()
             for i, o in ipairs(all) do
                 pcall(Lighten, o)
-                if i % 400 == 0 then task.wait() end -- don't freeze the game on big maps
+                if i % 400 == 0 then -- don't freeze the game on big maps
+                    task.wait()
+                    if my ~= fpsTurn then return end
+                end
             end
             fpsConn = workspace.DescendantAdded:Connect(function(o)
-                if o:IsA("BasePart") and not o.Anchored and o.Size.Magnitude < 8 then return end -- rain, debris
+                if o:IsA("BasePart") and (Cx.Flooding(o.Name) or not o.Anchored and o.Size.Magnitude < 8) then return end -- rain, debris
                 pcall(Lighten, o)
             end)
             Notify("fps saver on")
         else
-            if fpsConn then fpsConn:Disconnect() fpsConn = nil end
             for o, props in pairs(saved) do
                 for prop, v in pairs(props) do pcall(function() o[prop] = v end) end
             end
@@ -5731,9 +5802,14 @@ Cx.Part(function()
         New("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingRight = UDim.new(0, 10) }),
     })
 
+    local popTurn = 0
     local function ClosePop()
+        popTurn += 1
+        local my = popTurn
         Tween(PopScale, TweenInfo.new(0.12), { Scale = 0.9 })
-        task.delay(0.12, function() Pop.Visible = false end)
+        task.delay(0.12, function()
+            if my == popTurn then Pop.Visible = false end -- not when it was opened again right away
+        end)
     end
     PopClose.MouseButton1Click:Connect(ClosePop)
 
@@ -5774,6 +5850,7 @@ Cx.Part(function()
     end
 
     local function LoadServers()
+        popTurn += 1
         Pop.Visible = true
         PopScale.Scale = 0.9
         Tween(PopScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
@@ -5806,7 +5883,10 @@ Cx.Part(function()
     ButtonRow(Pages.misc, "server hop", "join another server", "HOP", LoadServers)
     ButtonRow(Pages.misc, "rejoin", "rejoin this server", "REJOIN", function()
         Notify("rejoining...")
-        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, Player)
+        local ok, err = pcall(function()
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, Player)
+        end)
+        if not ok then Notify("rejoin failed: " .. tostring(err):sub(1, 60)) end
     end)
     env.CherryLoader_LoadServers = LoadServers
     env.CherryLoader_CloseServers = ClosePop
@@ -6146,6 +6226,7 @@ do
         if on then Notify("click a player in the world") end
     end
     PickBtn.MouseButton1Click:Connect(function() SetPicking(not picking) end)
+    OnTabClose["players"] = function() SetPicking(false) end -- or a click much later would open someone's panel
 
     Bind(UIS.InputBegan, function(input, processed)
         if not picking or processed then return end
@@ -6486,7 +6567,7 @@ do
             Cx.capturing = true
             keyBtn.Text = "PRESS..."
             local conn
-            conn = UIS.InputBegan:Connect(function(input)
+            conn = Bind(UIS.InputBegan, function(input)
                 if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
                 conn:Disconnect()
                 local k = input.KeyCode
@@ -6626,6 +6707,11 @@ local G = {
     scrolled = 0, -- when you last scrolled
     top = 0,
 }
+
+G.empty = Label({
+    Text = "", TextColor3 = C.Dim, TextSize = 20, TextXAlignment = Enum.TextXAlignment.Center,
+    Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 120), Visible = false, Parent = EmotesFrame,
+}, F.Display)
 
 -- one dancer for the whole page, built the first time it's needed
 function G.Dancer()
@@ -6919,6 +7005,8 @@ Filter = function()
     end
     EmoteScroll.CanvasSize = UDim2.fromOffset(0, math.ceil(#matches / COLS) * (TILE_H + 6) + 20)
     CountLabel.Text = #matches .. ""
+    G.empty.Visible = #matches == 0
+    G.empty.Text = q ~= "" and "NO EMOTE WITH THAT NAME" or "NO FAVORITES YET  ·  TAP A STAR"
     EmoteScroll.CanvasPosition = Vector2.zero
     task.defer(UpdateVisible)
 end
@@ -7723,7 +7811,7 @@ end
 -- every frame, so it has to be turned off again every frame. Doing that for every part of everyone in
 -- the server was the lag. Now only bodies that can reach you count (close by, or coming fast), and
 -- every frame only the parts that were ever solid; all of their parts 4 times a second.
-Cx.foes = setmetatable({}, { __mode = "k" })
+Cx.foes = Cx.Keep(function(_, e) e.conn:Disconnect() end)
 function Cx.Foe(char, r)
     local e = Cx.foes[char]
     local now = os.clock()
@@ -7731,7 +7819,7 @@ function Cx.Foe(char, r)
     if not e then
         e = {}
         Cx.foes[char] = e
-        Bind(char.ChildAdded, function() e.at = 0 end) -- took out an item
+        e.conn = char.ChildAdded:Connect(function() e.at = 0 end) -- took out an item
     end
     e.at = now + 2 + math.random() -- spread out, so not every body lands on one frame
     e.all, e.solid, e.known, e.full, e.reach = {}, {}, {}, 0, 4
@@ -7836,12 +7924,48 @@ Cx.weatherMemo = { seen = {}, count = 0 }
 Cx.Part(function()
     local EFFECT = { ParticleEmitter = true, Beam = true, Trail = true, Sound = true }
     local queue, head, tail, burst = {}, 1, 0, 0
-    local hidden = setmetatable({}, { __mode = "k" }) -- [part] = how it was
+    local hidden = {} -- [part] = how it was
     local off = {} -- [effect] = { property, value }: switched off, and kept off when the game turns it on again
     local flood, second, total = {}, os.clock(), 0 -- how many of each name were added this second
     local often = {} -- [name] = until when: added so often that it may be rain without a telling name
-    local best, cleared = 0, 0
+    local best, cleared, wrote = 0, 0, 0
+    local pulled = {} -- [drop, or the folder of splashes] = where it belongs: taken out of the game world on your screen
+    local wet = -100 -- when a part that's surely weather was last seen
+    local frames, fps, marks, found = 0, 0, {}, {} -- for weather.json: did it help?
+    -- RAIN WITHOUT A TELLING NAME (Therapy's drops are all just called "Part"): what comes in a flood is
+    -- watched for a moment. A kind of part that falls, or that's gone again within 2 seconds, is weather, and
+    -- from then on it's hidden the moment it appears. The map itself loading in stays, so it isn't touched.
+    local kinds = {} -- [what it looks like] = { seen, fell, gone, stayed, weather = true / false, note = for weather.json }
+    local kindCount = 0
+    function Cx.Flooding(name) return (often[name] or 0) > os.clock() end
+    local function Kind(o)
+        local home = o.Parent
+        local id = o.Name .. "|" .. (home and home.Name or "") .. "|" .. o.ClassName .. "|" .. o.Material.Name
+            .. (o.Anchored and "|a" or "|") .. (o.CanCollide and "c" or "")
+        local k = kinds[id]
+        if not k then
+            if kindCount >= 300 then kinds, kindCount = {}, 0 end
+            k = { seen = 0, fell = 0, gone = 0, stayed = 0 }
+            kinds[id] = k
+            kindCount += 1
+        end
+        return k
+    end
+    local function Judge(k)
+        if k.weather == false then return end
+        if k.stayed >= 4 and k.stayed > k.gone * 0.25 then
+            k.weather, k.again = false, os.clock() + 60 -- these stay: a piece of the map. Looked at again in a minute
+        elseif k.fell >= 6 and k.fell > k.seen * 0.4 or k.gone >= 12 and k.gone > k.stayed * 6 then
+            k.weather = true
+        end
+    end
 
+    -- drops, long streaks and flakes; snowy ground and roofs stay. What comes in a flood and can't be
+    -- bumped into may be longer
+    local function TooBig(o, loose)
+        local size = o.Size
+        return size.Magnitude > (loose and 80 or 25) or size.X * size.Y * size.Z > (loose and 400 or 8)
+    end
     local function Named(o) -- it, or the folder it's in, is called rain, snow, weather...
         local node = o
         for _ = 1, 3 do
@@ -7865,15 +7989,6 @@ Cx.Part(function()
         local away = sheet.Position - cam.CFrame.Position
         return Vector3.new(away.X, 0, away.Z).Magnitude < 60 and away.Y > -5
     end
-    local function HidePart(p)
-        if hidden[p] then return end
-        hidden[p] = { p.LocalTransparencyModifier, p.CanQuery, p.CanCollide, p.CanTouch }
-        p.LocalTransparencyModifier = 1
-        p.CanCollide = false
-        p.CanTouch = false
-        p.CanQuery = false -- the shield's search around you doesn't even find it anymore
-        cleared += 1
-    end
     local function SwitchOff(o)
         if off[o] then return end
         if o:IsA("Sound") then
@@ -7886,16 +8001,41 @@ Cx.Part(function()
         end
         cleared += 1
     end
+    local function HidePart(p, kind)
+        if hidden[p] then return end
+        hidden[p] = { p.LocalTransparencyModifier, p.CanQuery, p.CanCollide, p.CanTouch, os.clock(), kind }
+        p.LocalTransparencyModifier = 1
+        for _, c in ipairs(p:GetChildren()) do -- splashes are pictures on a part
+            if c:IsA("Decal") then
+                c.LocalTransparencyModifier = 1
+            elseif EFFECT[c.ClassName] or c:IsA("LayerCollector") then
+                SwitchOff(c)
+            end
+        end
+        p.CanCollide = false
+        p.CanTouch = false
+        p.CanQuery = false -- the shield's search around you doesn't even find it anymore
+        cleared += 1
+    end
+    local function ShowPart(p, was)
+        p.LocalTransparencyModifier, p.CanQuery, p.CanCollide, p.CanTouch = was[1], was[2], was[3], was[4]
+        for _, c in ipairs(p:GetChildren()) do
+            if c:IsA("Decal") then c.LocalTransparencyModifier = 0 end
+        end
+    end
     -- true = it was weather, and it's hidden now. fresh = added while you play, not part of the map
     local function Clear(o, fresh)
         if o:IsA("BasePart") then
-            local size = o.Size -- drops, long streaks and flakes; snowy ground and roofs stay
-            if size.Magnitude > 25 or size.X * size.Y * size.Z > 8 or not (fresh or not o.Anchored) then return false end
-            local name = Named(o)
-            if not name and not ((often[o.Name] or 0) > os.clock() and not o.Anchored
-                and o.AssemblyLinearVelocity.Y < -15) then return false end
+            if not (fresh or not o.Anchored) or TooBig(o, fresh and not o.CanCollide and Cx.Flooding(o.Name)) then return false end
+            local kind
+            if not Named(o) then
+                if not (fresh and Cx.Flooding(o.Name)) then return false end
+                kind = Kind(o)
+                if kind.weather then wet = os.clock() end
+                if not kind.weather and (o.Anchored or o.AssemblyLinearVelocity.Y > -15) then return false end
+            end
             if IsThreat(o) or Someones(o) then return false end
-            HidePart(o)
+            HidePart(o, kind)
             return true
         elseif EFFECT[o.ClassName] then
             if not Named(o) and not (o:IsA("ParticleEmitter") and Pours(o)) then return false end
@@ -7905,17 +8045,47 @@ Cx.Part(function()
         end
         return false
     end
+    local watching = 0
+    local function Watch(o) -- does it fall? is it gone soon?
+        if watching >= 60 or TooBig(o, not o.CanCollide) then return end
+        local k = Kind(o)
+        if k.weather == false and os.clock() > k.again then k.weather, k.seen, k.fell, k.gone, k.stayed = nil, 0, 0, 0, 0 end
+        if k.weather ~= nil then return end
+        watching += 1
+        k.seen += 1
+        k.home = o.Parent
+        if not k.note then
+            local held = {}
+            for _, c in ipairs(o:GetChildren()) do table.insert(held, c.ClassName) end
+            k.note = { name = o.Name, home = o.Parent:GetFullName(), what = o.ClassName, size = tostring(o.Size), stuck = o.Anchored,
+                solid = o.CanCollide, clear = math.floor(o.Transparency * 100) / 100, holds = table.concat(held, " "), speed = math.floor(o.AssemblyLinearVelocity.Y) }
+        end
+        local y = o.Position.Y
+        task.spawn(function()
+            for _, pause in ipairs({ 0.05, 0.1, 0.15 }) do
+                task.wait(pause)
+                if not o:IsDescendantOf(workspace) then break end
+                if o.Position.Y < y - 1.5 or o.AssemblyLinearVelocity.Y < -15 then
+                    k.fell += 1
+                    if S.NoWeather then pcall(Clear, o, true) end
+                    break
+                end
+            end
+            local untilT = os.clock() + 1.7
+            while o:IsDescendantOf(workspace) and os.clock() < untilT do task.wait(0.1) end
+            if o:IsDescendantOf(workspace) then k.stayed += 1 else k.gone += 1 end
+            watching -= 1
+            Judge(k)
+        end)
+        Judge(k)
+    end
     local function Check(o)
         if not o.Parent then return end
         if S.NoWeather and Clear(o, true) then return end
         if S.Shield and o:IsA("BasePart") then
             if IsThreat(o) then Ghost(o) elseif Cx.IsDamagePart(o) then Cx.NoTouch(o) end
         end
-        if S.NoWeather and (often[o.Name] or 0) > os.clock() then -- not falling yet: look once more
-            task.delay(0.25, function()
-                if S.NoWeather and o.Parent then pcall(Clear, o, true) end
-            end)
-        end
+        if S.NoWeather and o:IsA("BasePart") and Cx.Flooding(o.Name) then Watch(o) end
     end
 
     Bind(workspace.DescendantAdded, Cx.Timed(function(o)
@@ -7953,11 +8123,19 @@ Cx.Part(function()
         for name, n in pairs(flood) do table.insert(list, { name = name, n = n }) end
         table.sort(list, function(x, y) return x.n > y.n end)
         for i = #list, 9, -1 do list[i] = nil end
+        local seen = {}
+        for _, k in pairs(kinds) do
+            if k.note and #seen < 12 then
+                table.insert(seen, { part = k.note, seen = k.seen, fell = k.fell, gone = k.gone, stayed = k.stayed, weather = k.weather, folder = k.why })
+            end
+        end
+        wrote = os.clock()
         WriteJSON("weather.json", { at = os.date("%m-%d %H:%M:%S"), game = game.PlaceId, added = total, names = list,
-            waiting = tail - head + 1, clear = S.NoWeather, hidden = cleared })
+            waiting = tail - head + 1, clear = S.NoWeather, hidden = cleared, kinds = seen, fps = marks, look = found })
     end
     Bind(RunService.Heartbeat, Cx.Timed(function()
         burst = 0
+        frames += 1
         if head <= tail then
             local stop = os.clock() + 0.001
             while head <= tail do
@@ -7970,28 +8148,192 @@ Cx.Part(function()
             if head > tail then head, tail = 1, 0 end
         end
         if os.clock() - second >= 1 then
-            if total > 60 and total > best * 1.3 then
-                best = total
+            if total > 60 and (total > best * 1.3 or S.NoWeather and os.clock() - wrote > 10) then
+                best = math.max(best, total)
                 pcall(Write)
             end
-            second, total = os.clock(), 0
+            fps = math.floor(frames / (os.clock() - second) + 0.5)
+            second, total, frames = os.clock(), 0, 0
             table.clear(flood)
         end
     end))
+
+    local function Mark(what) -- the FPS two seconds after each step
+        task.delay(2.2, function()
+            table.insert(marks, what .. ": " .. fps .. " fps")
+            if #marks > 12 then table.remove(marks, 1) end
+            pcall(Write)
+        end)
+    end
+    local function Pull(o)
+        if pulled[o] or not o.Parent then return end
+        pulled[o] = o.Parent
+        o.Parent = nil -- the game can go on moving it, but nothing is drawn or worked out anymore
+        cleared += 1
+    end
+    -- DROPS THAT ARE USED AGAIN AND AGAIN (Therapy): nothing is added, the same parts jump back up and fall
+    -- again. So look at everything small that can't be bumped into, in groups that look the same: when many
+    -- of a group race straight down, the whole group is rain.
+    local drops, looking, looked = {}, false, -100
+    local function FindDrops(my, raining)
+        looking, looked = true, os.clock()
+        local groups, emitters, beams = {}, {}, 0
+        local stop = os.clock() + 0.003
+        local function Breathe()
+            if os.clock() > stop then
+                task.wait()
+                stop = os.clock() + 0.003
+            end
+        end
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if o:IsA("BasePart") then
+                if o.Parent and o.Name ~= "CherryFx" and not hidden[o] and not TooBig(o, true) then
+                    local home = o.Parent
+                    local id = o.Name .. "|" .. o.ClassName .. "|" .. home.Name .. "|" .. (home.Parent and home.Parent.Name or "") .. (o.CanCollide and "|solid" or "")
+                    local g = groups[id]
+                    if not g then
+                        g = { id = id, solid = o.CanCollide } -- solid ones are only written down, never taken out
+                        groups[id] = g
+                    end
+                    table.insert(g, o)
+                end
+            elseif raining and o.ClassName == "ParticleEmitter" and o.Enabled then
+                table.insert(emitters, o)
+            elseif o.ClassName == "Beam" and o.Enabled then
+                beams += 1
+            end
+            Breathe()
+        end
+        table.clear(found)
+        table.insert(found, (raining and "raining" or "dry") .. ", beams " .. beams)
+        -- particles: only while it's surely raining, and only what pours down around you
+        for _, e in ipairs(emitters) do
+            pcall(function()
+                local at = e.Parent:IsA("Attachment") and e.Parent.WorldCFrame or e.Parent.CFrame
+                local away = at.Position - workspace.CurrentCamera.CFrame.Position
+                local down = at:VectorToWorldSpace(Vector3.fromNormalId(e.EmissionDirection)).Y * e.Speed.Max
+                    + e.Acceleration.Y * e.Lifetime.Max / 2
+                local flat = Vector3.new(away.X, 0, away.Z).Magnitude
+                if flat > 80 or e.Parent.Name == "CherryFx" then return end
+                local rain = down < -12 and e.Rate >= 20 and not Someones(e)
+                if #found < 24 then
+                    table.insert(found, "emitter " .. e:GetFullName():sub(-70) .. " rate " .. math.floor(e.Rate) .. " down " .. math.floor(down)
+                        .. " away " .. math.floor(flat) .. (rain and " RAIN" or ""))
+                end
+                if rain then SwitchOff(e) end
+            end)
+        end
+        local list = {}
+        for id, g in pairs(groups) do
+            if drops[id] then
+                for _, o in ipairs(g) do
+                    if my() then return end
+                    pcall(Pull, o)
+                    Breathe()
+                end
+            elseif #g >= 8 then
+                local sample = {}
+                local step = math.max(1, math.floor(#g / 40))
+                for i = 1, #g, step do
+                    local o = g[i]
+                    local model = o:FindFirstAncestorOfClass("Model")
+                    if #sample < 40 and not (model and model:FindFirstChildOfClass("Humanoid")) and not Someones(o) then
+                        table.insert(sample, { o = o, at = o.Position })
+                    end
+                end
+                if #sample >= 6 then
+                    g.sample, g.fell = sample, 0
+                    table.insert(list, g)
+                end
+                Breathe()
+            end
+        end
+        for _ = 1, 8 do
+            local t0 = os.clock()
+            task.wait(0.1)
+            local took = os.clock() - t0
+            if my() then looking = false return end
+            for _, g in ipairs(list) do
+                for _, s in ipairs(g.sample) do
+                    if not s.fell then
+                        local now = s.o.Position
+                        local by = now - s.at
+                        s.at = now
+                        if by.Y < -15 * took and Vector3.new(by.X, 0, by.Z).Magnitude < -by.Y * 0.7 then
+                            s.fell = true
+                            g.fell += 1
+                        end
+                    end
+                end
+            end
+        end
+        local got = 0
+        for _, g in ipairs(list) do
+            if g.fell > 0 and #found < 40 then
+                table.insert(found, "parts " .. g.id .. " x" .. #g .. ", looked at " .. #g.sample .. ", fell " .. g.fell
+                    .. ", size " .. tostring(g[1].Size) .. ", in " .. (g[1].Parent and g[1].Parent:GetFullName():sub(-60) or "?"))
+            end
+            if not g.solid and g.fell >= 5 and g.fell >= #g.sample * 0.4 then
+                drops[g.id] = true
+                stop = os.clock() + 0.003
+                for _, o in ipairs(g) do
+                    if my() then looking = false return end
+                    pcall(Pull, o)
+                    got += 1
+                    Breathe()
+                end
+            end
+        end
+        looking = false
+        Mark(got > 0 and "took out " .. got .. " drops" or "looked, no drops")
+    end
+    -- a folder with nothing but splashes in it: taken out whole, so the hundreds a second never reach your screen
+    local function PullHomes()
+        for _, k in pairs(kinds) do
+            local home = k.home
+            if k.weather and home and not k.tried and home.Parent and home ~= workspace and not home:IsA("Camera") and not home:IsA("Terrain") then
+                k.tried = true
+                local all, other = home:GetChildren(), 0
+                for _, o in ipairs(all) do
+                    if not o:IsA("BasePart") or o.CanCollide then other += 1 end
+                end
+                -- never anything with a script, a body or a door in it
+                local only = #all >= 3 and other <= #all * 0.1 and not home:FindFirstChildWhichIsA("LuaSourceContainer", true)
+                    and not home:FindFirstChildWhichIsA("Humanoid", true) and not Someones(home)
+                k.why = home.ClassName .. " with " .. #all .. ", other " .. other .. (only and ", taken out" or ", stays")
+                if #all < 3 then k.tried = nil end -- between two showers: look again
+                if only then
+                    Pull(home)
+                    Mark("took out " .. home.Name)
+                    -- a game that looks the folder up by name every time would complain: then it goes right back
+                    local conn
+                    conn = Bind(game:GetService("LogService").MessageOut, function(text, kind)
+                        if (kind == Enum.MessageType.MessageError or kind == Enum.MessageType.MessageWarning)
+                            and pulled[home] and text:find(home.Name, 1, true) and not text:find("TokiMeki", 1, true) then
+                            conn:Disconnect()
+                            local where = pulled[home]
+                            pulled[home] = nil
+                            pcall(function() home.Parent = where end)
+                            Mark("put back " .. home.Name)
+                        end
+                    end)
+                end
+            end
+        end
+    end
 
     local run = 0
     function Cx.SetClearWeather(on)
         run += 1
         local my = run
         if not on then
-            for p, was in pairs(hidden) do
-                pcall(function()
-                    p.LocalTransparencyModifier, p.CanQuery, p.CanCollide, p.CanTouch = was[1], was[2], was[3], was[4]
-                end)
-            end
+            for p, was in pairs(hidden) do pcall(ShowPart, p, was) end
             for o, was in pairs(off) do pcall(function() o[was[1]] = was[2] end) end
+            for o, home in pairs(pulled) do pcall(function() o.Parent = home end) end
             table.clear(hidden)
             table.clear(off)
+            table.clear(pulled)
+            for _, k in pairs(kinds) do k.tried = nil end
             return
         end
         task.spawn(function()
@@ -8006,9 +8348,40 @@ Cx.Part(function()
                     end
                 end
             end
+            local function Stopped() return my ~= run or not Alive end
+            Mark("before")
+            looked = os.clock() - 58 -- the first look: at once when it rains, else in 2 seconds
             while Alive and my == run do -- the game turns its rain on again: off it goes
                 task.wait(0.5)
                 if my ~= run then return end
+                local now = os.clock()
+                local raining = now - wet < 4
+                for o in pairs(pulled) do -- splashes still come into the folder that was taken out
+                    if not o:IsA("BasePart") and #o:GetChildren() > 0 then raining = true end
+                end
+                if not looking and now - looked > (raining and not next(drops) and 10 or 60) then
+                    task.spawn(function()
+                        local ok, err = pcall(FindDrops, Stopped, raining)
+                        looking = false
+                        if not ok then warn("[TokiMeki] clear weather: " .. tostring(err)) end
+                    end)
+                elseif not looking then
+                    pcall(PullHomes)
+                end
+                for o in pairs(pulled) do -- the game put it back
+                    if o.Parent then pulled[o] = o.Parent o.Parent = nil end
+                end
+                for p, was in pairs(hidden) do
+                    if not p:IsDescendantOf(workspace) then
+                        hidden[p] = nil
+                        if was[1] ~= 1 then p.LocalTransparencyModifier = was[1] end -- some games use their drops again
+                    elseif was[6] and now - was[5] > 6 then -- rain doesn't stay this long: it was something else
+                        hidden[p] = nil
+                        pcall(ShowPart, p, was)
+                        was[6].stayed += 4
+                        Judge(was[6])
+                    end
+                end
                 for o, was in pairs(off) do
                     if not o:IsDescendantOf(game) then
                         off[o] = nil
@@ -8204,6 +8577,8 @@ local function Cleanup()
     StopSpectate()
     if S.Freecam then StopFreecam() end
     Cx.StopFly()
+    pcall(Cx.SetWalk, nil)
+    pcall(Cx.SetJump, nil)
     Cx.walk, Cx.jump = nil, nil
     Cx.SetVoidSafe(false)
     Cx.ApplyGod(nil)
@@ -8221,6 +8596,10 @@ local function Cleanup()
     if cacheDirty then WriteJSON("animcache.json", AnimCache) end
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
     for _, c in ipairs(CharConnections) do pcall(function() c:Disconnect() end) end
+    for _, bodies in ipairs({ Cx.bodies, Cx.foes }) do
+        for _, e in pairs(bodies) do pcall(function() e.conn:Disconnect() end) end
+        table.clear(bodies)
+    end
     table.clear(Connections)
     table.clear(CharConnections)
     for k in pairs(S) do S[k] = false end
@@ -8747,4 +9126,4 @@ end)
 
 Cx.loaded = true
 env.TokiMeki_Busy = os.clock() + 3 -- a few late clicks don't start it over
-print("TokiMeki Loader v" .. Cx.version .. " loaded")
+print("TokiMeki Loader v" .. Cx.version .. " (build " .. Cx.build .. ") loaded")
