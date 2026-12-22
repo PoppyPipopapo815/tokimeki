@@ -1838,11 +1838,7 @@ end
 -- is this part someone else's body, a tool, or a threat (laser pin, fish, hammer)?
 local function IsAttacker(part)
     if not part then return false end
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= Player and plr.Character and part:IsDescendantOf(plr.Character) then
-            return true
-        end
-    end
+    if Cx.OwnerOf(part) then return true end
     if part:FindFirstAncestorOfClass("Tool") then return true end
     return NameIsThreat(part)
 end
@@ -3397,8 +3393,11 @@ Cx.Part(function()
         local a, b = o.Attachment0, o.Attachment1
         return a and b and (a.WorldPosition - b.WorldPosition).Magnitude or 0
     end
+    local LOUD = { Sound = true, ParticleEmitter = true, PointLight = true, SpotLight = true, SurfaceLight = true,
+        Beam = true, Trail = true, Fire = true, Smoke = true, BillboardGui = true }
     local function Quiet(char, plr)
         for _, o in ipairs(char:GetDescendants()) do
+            if not LOUD[o.ClassName] then continue end -- nearly everything on a body
             if o:IsA("Sound") then
                 if o.Volume > 1 then Tame(o, "Volume", 0.4) end
             elseif o:IsA("ParticleEmitter") then
@@ -4612,13 +4611,18 @@ function Cx.BuildShaders()
                 table.insert(breezes, b)
             end
 
-            local starsAt = 0
+            local starsAt, held = 0, 0
             m.conn = RunService.RenderStepped:Connect(Cx.Timed(function(dt)
                 local view = workspace.CurrentCamera
                 if not view or not centre.Parent then return end
                 local now, eye = os.clock(), view.CFrame.Position
                 centre.CFrame = CFrame.new(eye)
-                eyeLook = view.CFrame.LookVector
+                local look = view.CFrame.LookVector
+                -- it all drifts slowly: 30 times a second is enough, except while you turn the camera
+                held += dt
+                local draw = held >= 0.032 or (look - eyeLook).Magnitude > 0.0005
+                if draw then
+                eyeLook, dt, held = look, held, 0
                 for _, o in ipairs(passing) do
                     o.along += o.speed * dt
                     if o.along > 2.6 then o.along -= 5.2 end -- gone in the distance: comes in again on the other side
@@ -4660,6 +4664,7 @@ function Cx.BuildShaders()
                 for _, o in ipairs(curtains) do
                     Show(o, Toward(math.rad(o.az), math.rad(o.el)), FAR + 3000 + o.phase, 2 * math.tan(math.rad(42)), 0.75)
                     Play(o, now / 1.8, 0.8 + 0.2 * math.sin(now * o.pace + o.phase))
+                end
                 end
                 if now > starsAt then -- 30 times a second is plenty
                     starsAt = now + 0.033
@@ -7645,6 +7650,63 @@ function Cx.FlingerNear(root)
     return Cx.flinger
 end
 
+-- ANTI-FLING: other bodies pass through you. Roblox turns the collision of a few body parts back on
+-- every frame, so it has to be turned off again every frame. Doing that for every part of everyone in
+-- the server was the lag. Now only bodies that can reach you count (close by, or coming fast), and
+-- every frame only the parts that were ever solid; all of their parts 4 times a second.
+Cx.foes = setmetatable({}, { __mode = "k" })
+function Cx.Foe(char, r)
+    local e = Cx.foes[char]
+    local now = os.clock()
+    if e and now < e.at then return e end
+    if not e then
+        e = {}
+        Cx.foes[char] = e
+        Bind(char.ChildAdded, function() e.at = 0 end) -- took out an item
+    end
+    e.at = now + 2 + math.random() -- spread out, so not every body lands on one frame
+    e.all, e.solid, e.known, e.full, e.reach = {}, {}, {}, 0, 4
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            table.insert(e.all, d)
+            if r then e.reach = math.max(e.reach, (d.Position - r.Position).Magnitude + d.Size.Magnitude / 2) end
+        end
+    end
+    e.reach = math.min(e.reach, 60)
+    return e
+end
+function Cx.PassThrough(root)
+    local now, here = os.clock(), root.Position
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local char = plr ~= Player and plr.Character
+        if char then
+            local r = char:FindFirstChild("HumanoidRootPart")
+            -- how close they are, minus how far they get in a quarter of a second
+            local gap = r and (r.Position - here).Magnitude - r.AssemblyLinearVelocity.Magnitude * 0.25 or 0
+            if gap < 75 then
+                local e = Cx.Foe(char, r)
+                if gap < e.reach + 15 then
+                    local list = e.solid
+                    if now >= e.full then
+                        e.full = now + 0.25
+                        list = e.all
+                    end
+                    for _, part in ipairs(list) do
+                        if part.CanCollide then
+                            part.CanCollide = false
+                            NoCollided[part] = true
+                            if not e.known[part] then
+                                e.known[part] = true
+                                table.insert(e.solid, part)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function Clamp(root, hum)
     if not (S.Shield or S.AntiFling) then return false end
     local v = root.AssemblyLinearVelocity
@@ -7728,9 +7790,16 @@ Bind(RunService.Stepped, Cx.Timed(function()
             Cx.overlapFor = char
             Cx.overlap.FilterDescendantsInstances = { char }
         end
+        -- what a part is gets looked up once and remembered for a second:
+        -- "skip" = somebody's body or furniture, "calm" = only a threat once it moves
+        if os.clock() >= (Cx.nearFresh or 0) then
+            Cx.nearFresh, Cx.nearIs = os.clock() + 1, {}
+        end
+        local is = Cx.nearIs
         for _, p in ipairs(workspace:GetPartBoundsInRadius(root.Position, 12, Cx.overlap)) do
-            if not Ghosted[p] and not p.Anchored
-                and (p.AssemblyLinearVelocity.Magnitude > 10 or IsThreat(p)) then
+            local what = is[p]
+            if what ~= "skip" and not Ghosted[p] and not p.Anchored
+                and (p.AssemblyLinearVelocity.Magnitude > 10 or (what ~= "calm" and IsThreat(p))) then
                 local model = p:FindFirstAncestorOfClass("Model")
                 local isBody = model and model:FindFirstChildOfClass("Humanoid")
                     and not p:FindFirstAncestorOfClass("Tool")
@@ -7738,23 +7807,19 @@ Bind(RunService.Stepped, Cx.Timed(function()
                 local base = p.AssemblyRootPart
                 local yours = base ~= nil and (base == root.AssemblyRootPart
                     or (Cx.grabLoose ~= nil and Cx.grabLoose.Parent ~= nil and base == Cx.grabLoose.AssemblyRootPart))
-                if not isBody and not yours then Ghost(p) end
+                if isBody then
+                    is[p] = "skip"
+                elseif not yours then
+                    Ghost(p)
+                    if not Ghosted[p] then is[p] = "skip" end -- furniture
+                end
+            elseif what == nil and not Ghosted[p] and not p.Anchored then
+                is[p] = "calm"
             end
         end
     end
 
-    if S.AntiFling then
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= Player and plr.Character then
-                for _, part in ipairs(Cx.Body(plr.Character).parts) do
-                    if part.CanCollide then
-                        part.CanCollide = false
-                        NoCollided[part] = true
-                    end
-                end
-            end
-        end
-    end
+    if S.AntiFling then Cx.PassThrough(root) end
 
     -- fly moves you faster than walking, so the speed clamp sits out while you fly
     if (S.Shield or S.AntiFling) and not riding and not Cx.flying and not fc.anchored
