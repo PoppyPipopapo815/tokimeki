@@ -857,11 +857,11 @@ local Reopen = New("ImageButton", {
     AutoButtonColor = false,
     AnchorPoint = Vector2.new(0.5, 0.5),
     Size = UDim2.fromOffset(64, 64),
-    Position = UDim2.new(0, 46, 0.5, 0),
+    Position = UDim2.new(0, 46, UIS.MouseEnabled and 0.5 or 0.35, 0), -- higher on a phone: the walking thumb is below
     Visible = false,
     ZIndex = 40,
     Parent = GUI,
-}, { Round(32), New("UIScale", { Name = "Pop" }) })
+}, { New("UICorner", { CornerRadius = UDim.new(0.5, 0) }), New("UIScale", { Name = "Pop" }) })
 
 -- opening: the window slides up a little. It used to grow from small to full size,
 -- which made Roblox redraw every letter in it at a new size on every frame.
@@ -888,11 +888,11 @@ do
     Reopen.InputBegan:Connect(function(input)
         local it = input.UserInputType
         if it ~= Enum.UserInputType.MouseButton1 and it ~= Enum.UserInputType.Touch then return end
-        pressing, moved = true, false
+        if pressing then return end
+        pressing, moved = input, false
         startPos = input.Position
         -- work in the parent's own coordinates so the icon stays right under the cursor
         local rel = Reopen.AbsolutePosition - Reopen.Parent.AbsolutePosition + Reopen.AbsoluteSize / 2
-        Reopen.Position = UDim2.fromOffset(rel.X, rel.Y)
         startIcon = rel
         Tween(Reopen:FindFirstChild("Pop"), TweenInfo.new(0.1), { Scale = 0.9 })
     end)
@@ -900,19 +900,21 @@ do
         if not pressing then return end
         if input.UserInputType ~= Enum.UserInputType.MouseMovement
             and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        if input.UserInputType == Enum.UserInputType.Touch and input ~= pressing then return end -- another finger
         local d = input.Position - startPos
         if not moved and d.Magnitude < 6 then return end
         moved = true
         local screen = Reopen.Parent.AbsoluteSize
-        local half = Vector2.new(32, 32)
+        local half = Vector2.one * Reopen.Size.X.Offset / 2
         local p = startIcon + Vector2.new(d.X, d.Y)
         p = Vector2.new(math.clamp(p.X, half.X, screen.X - half.X), math.clamp(p.Y, half.Y, screen.Y - half.Y))
-        Reopen.Position = UDim2.fromOffset(p.X, p.Y)
+        Reopen.Position = UDim2.fromScale(p.X / screen.X, p.Y / screen.Y) -- same spot when the screen changes size
     end)
     Bind(UIS.InputEnded, function(input)
         if not pressing then return end
         local it = input.UserInputType
         if it ~= Enum.UserInputType.MouseButton1 and it ~= Enum.UserInputType.Touch then return end
+        if it == Enum.UserInputType.Touch and input ~= pressing then return end
         pressing = false
         local sc = Reopen:FindFirstChild("Pop")
         if moved then
@@ -931,11 +933,29 @@ end
 ------------------------------------------------------------
 -- Responsive: scale to the screen and keep the window on it
 ------------------------------------------------------------
--- works from Holder.Position only (centre = scale * viewport + offset), no AbsolutePosition
-local function ClampToScreen()
+-- the part of the screen the loader can use: without a phone's notch
+function Cx.Screen()
     local cam = workspace.CurrentCamera
-    if not cam then return end
-    local vp = cam.ViewportSize
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local g = GUI.AbsoluteSize
+    if g.X > vp.X * 0.5 and g.Y > vp.Y * 0.5 and g.X <= vp.X + 1 and g.Y <= vp.Y + 1 then return g end
+    return vp
+end
+
+-- how big the window is: grows with big monitors, leaves some game visible on a phone,
+-- never bigger than the screen. pick: the player's own choice (MISC > window size)
+function Cx.FitFor(screen, pick)
+    local short = math.min(screen.X, screen.Y)
+    local phone = short < 500
+    local gap = phone and 8 or 24
+    local fitX, fitY = (screen.X - gap) / (W + 10), (screen.Y - gap) / (H + 10)
+    local normal = math.min(fitX, fitY * (phone and 0.9 or 1), 1.15 * math.max(1, short / 1080))
+    return math.max(math.min(normal * pick, fitX, fitY), 0.3)
+end
+
+-- works from Holder.Position only (centre = scale * screen + offset), no AbsolutePosition
+local function ClampToScreen()
+    local vp = Cx.Screen()
     local s = FitScale.Scale
     local halfW, halfH = (W * s) / 2, (H * s) / 2
     local p = Holder.Position
@@ -947,13 +967,31 @@ local function ClampToScreen()
 end
 
 local function Refit()
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-    local vp = cam.ViewportSize
-    local s = math.min((vp.X - 24) / (W + 10), (vp.Y - 24) / (H + 10), 1.15)
-    FitScale.Scale = math.max(s, 0.45)
+    local vp = Cx.Screen()
+    if vp.X < 50 or vp.Y < 50 then return end -- the game window is minimized
+    FitScale.Scale = Cx.FitFor(vp, Cx.windowPick or 1)
+    -- the round icon grows with the screen too, and stays on it
+    local px = math.floor(64 * math.clamp(math.min(vp.X, vp.Y) / 1080, 0.85, 3))
+    Reopen.Size = UDim2.fromOffset(px, px)
+    local p, edge = Reopen.Position, px / 2 + 4
+    local x = math.clamp(p.X.Scale * vp.X + p.X.Offset, edge, math.max(edge, vp.X - edge))
+    local y = math.clamp(p.Y.Scale * vp.Y + p.Y.Offset, edge, math.max(edge, vp.Y - edge))
+    Reopen.Position = UDim2.fromScale(x / vp.X, y / vp.Y)
     task.defer(ClampToScreen)
 end
+Cx.Refit = Refit
+Cx.SIZES = { { "SMALL", 0.8 }, { "NORMAL", 1 }, { "BIG", 1.25 } }
+do
+    local saved = ReadJSON("window.json", nil)
+    local pick = type(saved) == "table" and saved.size
+    for _, size in ipairs(Cx.SIZES) do
+        if size[1] == pick then
+            Cx.windowName = size[1]
+            Cx.windowPick = size[2]
+        end
+    end
+end
+Bind(GUI:GetPropertyChangedSignal("AbsoluteSize"), Refit)
 
 local function WatchViewport()
     local cam = workspace.CurrentCamera
@@ -975,22 +1013,22 @@ local function IsPress(i)
         or i.UserInputType == Enum.UserInputType.Touch
 end
 Header.InputBegan:Connect(function(input)
-    if IsPress(input) then
-        dragging = true
+    if IsPress(input) and not dragging then
+        dragging = input
         dragStart = input.Position
         startPos = Holder.Position
     end
 end)
 Bind(UIS.InputChanged, function(input)
     if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch) then
+        or input == dragging) then
         local d = input.Position - dragStart
         Holder.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
             startPos.Y.Scale, startPos.Y.Offset + d.Y)
     end
 end)
 Bind(UIS.InputEnded, function(input)
-    if IsPress(input) and dragging then
+    if dragging and IsPress(input) and (input == dragging or input.UserInputType ~= Enum.UserInputType.Touch) then
         dragging = false
         ClampToScreen()
     end
@@ -3706,6 +3744,23 @@ do
             chip.hover = map[chip.hover:ToHex()] or chip.hover
         end
     end
+
+    -- the window already fits every screen by itself; this is for taste
+    Section(Pages.misc, "window")
+    local sizeBtn
+    local sizeRow = ButtonRow(Pages.misc, "window size", "fits your screen · tap to change", Cx.windowName or "NORMAL", function()
+        local at = 2
+        for i, size in ipairs(Cx.SIZES) do
+            if size[1] == (Cx.windowName or "NORMAL") then at = i end
+        end
+        local size = Cx.SIZES[at % #Cx.SIZES + 1]
+        Cx.windowName = size[1]
+        Cx.windowPick = size[2]
+        sizeBtn.Text = size[1]
+        WriteJSON("window.json", { size = size[1] })
+        Cx.Refit()
+    end)
+    sizeBtn = sizeRow:FindFirstChildOfClass("TextButton")
 
     Section(Pages.misc, "loader color")
     local grid = New("Frame", {
@@ -7531,9 +7586,8 @@ function Cx.BeamShow(opts)
     local ease = function(t, style, dir)
         return TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out)
     end
-    local cam = workspace.CurrentCamera
-    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    local k = math.clamp(vp.Y / 720, 0.75, 2)
+    local vp = Cx.Screen()
+    local k = math.clamp(math.min(vp.Y / 720, vp.X / 1280), 0.28, 3) -- the emblem and the name always fit
     local TILT = -7
     local alive = true
 
@@ -8004,8 +8058,7 @@ function Cx.PopWindow(at)
     Refit()
     if at then
         -- center the window on the icon, then keep it on the screen
-        local cam = workspace.CurrentCamera
-        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        local vp = Cx.Screen()
         Holder.Position = UDim2.new(0.5, at.X - vp.X / 2, 0.5, at.Y - vp.Y / 2)
         ClampToScreen()
     end

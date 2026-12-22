@@ -32,7 +32,7 @@ The first run downloads the images and the emote list, so it takes a little long
 | **Emotes** | 541 emotes with search, favorites and speed keys you can change |
 | **Animation** | 20 animation styles for walk, run, fall, jump, swim, climb and idle. Mix them freely; other players see them too (R15 only) |
 | **Shaders** | Five moving skies (Sunset, Golden, Cherry, Lavender, Aurora) and color wheels for grading, only on your screen |
-| **Misc** | Eight loader colors that also recolor the logo, sky floor, free cam, FPS saver and server hop |
+| **Misc** | Window size (it fits your screen by itself, phones included), eight loader colors that also recolor the logo, sky floor, free cam, FPS saver and server hop |
 
 ## Controls
 
