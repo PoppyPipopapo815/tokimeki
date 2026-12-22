@@ -35,8 +35,7 @@ local S = {
     Fly = false,
     VoidSafe = false,    -- don't die when you fall off the map
     Shaders = false,
-    WalkStick = false,
-    SlowWalk = false,    -- walk instead of run, like a small push on a phone's stick
+    SlowWalk = false,    -- the walk key works (tap or hold it to walk instead of run)
     SkyMove = true,      -- clouds float by, stars twinkle, petals fall
     RespawnHere = false, -- after a death: checkpoint if you saved one, else the game's spawn
 }
@@ -858,7 +857,7 @@ local Reopen = New("ImageButton", {
     AutoButtonColor = false,
     AnchorPoint = Vector2.new(0.5, 0.5),
     Size = UDim2.fromOffset(64, 64),
-    Position = UDim2.new(0, 46, UIS.MouseEnabled and 0.5 or 0.3, 0), -- higher on a phone: the walk stick is below it
+    Position = UDim2.new(0, 46, 0.5, 0),
     Visible = false,
     ZIndex = 40,
     Parent = GUI,
@@ -1243,7 +1242,7 @@ end
 -- Every switch and number you set is kept in settings.json and put back the next time you run this.
 -- Not kept on purpose: fly, free cam and the hit log. (Anti-afk, extra protection, shaders, colors
 -- and animations have files of their own.)
-Cx.KEEP = { "Shield", "AntiFling", "TpTool", "FpsSaver", "WalkStick", "SlowWalk" }
+Cx.KEEP = { "Shield", "AntiFling", "TpTool", "FpsSaver", "SlowWalk" }
 Cx.onToggle = {}
 Cx.numberRows = {}
 Cx.numbers = {}
@@ -2220,8 +2219,8 @@ do
     end)
 
     local function MoveInput()
-        local mv = Cx.stick or Vector3.zero -- the walk stick steers flying too
-        if Controls and not Cx.stick then
+        local mv = Vector3.zero
+        if Controls then
             local ok, v = pcall(function() return Controls:GetMoveVector() end)
             if ok and v then mv = v end
         end
@@ -3463,10 +3462,13 @@ do
         return key == nil and "NONE" or key == "LeftShift" and "SHIFT" or string.upper(Cx.KeyLabel(key))
     end
 
-    function Cx.ShowWalk(on)
+    -- the switch only decides whether the key works; the key starts and stops the walking
+    local walking, downAt = false, nil
+    local function Walk(on)
+        walking = on
         pcall(function() RunService:UnbindFromRenderStep("TokiMekiSlow") end)
         if not on then return end
-        -- after Roblox's controls and the walk stick, so it has the last word
+        -- after Roblox's own controls, so it has the last word
         RunService:BindToRenderStep("TokiMekiSlow", Enum.RenderPriority.Input.Value + 2, function()
             if Cx.flying or S.Freecam then return end
             local _, _, hum = GetParts()
@@ -3481,27 +3483,29 @@ do
             Player:Move(mv * (slow / hum.WalkSpeed), true)
         end)
     end
-    local function Set(on)
-        SetToggle("SlowWalk", on)
-        Cx.SaveSettings()
-        Cx.ShowWalk(on)
-        Notify(on and "walk on" or "walk off")
+    function Cx.ShowWalk(on)
+        downAt = nil
+        Walk(false) -- switched on: waits for the key. Switched off: back to running, the key does nothing
+        if on then Notify(key and "walk on · press " .. KeyText() or "walk on · choose a key") end
     end
-    ToggleRow(Pages.character, "walk", "slow, plays your walk animation", "SlowWalk", Cx.ShowWalk)
+    ToggleRow(Pages.character, "walk", "on = the walk key works", "SlowWalk", Cx.ShowWalk)
 
-    -- tap the key = switch it, hold the key = only while you hold it
-    local downAt
+    -- tap the key = keep walking until the next tap, hold the key = only while you hold it
     Bind(UIS.InputBegan, function(input) -- "processed" is ignored: Shift Lock takes the Shift key for itself
-        if not key or input.KeyCode.Name ~= key or Cx.capturing or UIS:GetFocusedTextBox() then return end
+        if not S.SlowWalk or not key or input.KeyCode.Name ~= key or Cx.capturing or UIS:GetFocusedTextBox() then return end
         if Cx.flying or S.Freecam then return end -- Shift goes down / faster there
         downAt = os.clock()
-        Set(not S.SlowWalk)
+        Walk(not walking)
+        Notify(walking and "walking" or "running")
     end)
     Bind(UIS.InputEnded, function(input)
         if not downAt or input.KeyCode.Name ~= key then return end
         local held = os.clock() - downAt
         downAt = nil
-        if held > 0.35 then Set(not S.SlowWalk) end
+        if held > 0.35 and walking then -- it was held, not tapped
+            Walk(false)
+            Notify("running")
+        end
     end)
 
     local keyBtn
@@ -3530,69 +3534,6 @@ do
         end)
     end)
     keyBtn = row:FindFirstChildOfClass("TextButton")
-end
--- walk stick: our own thumbstick, for phones and for games that hide or break Roblox's one.
--- It tells your character where to go right after Roblox's own controls, so it has the last word.
-do
-    local SIZE, KNOB = 132, 60
-    local base = New("TextButton", {
-        Name = "WalkStick", Text = "", AutoButtonColor = false, Active = true,
-        BackgroundColor3 = C.Ink, BackgroundTransparency = 0.45, BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(SIZE, SIZE),
-        Position = UDim2.new(0, 108, 1, -104), Visible = false, ZIndex = 0, Parent = GUI,
-    }, { Round(SIZE / 2), New("UIStroke", { Color = C.Hot, Thickness = 3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }) })
-    local knob = New("ImageLabel", {
-        Image = A.heartHot, BackgroundColor3 = C.Hot, BackgroundTransparency = A.heartHot ~= "" and 1 or 0,
-        BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(KNOB, KNOB),
-        Position = UDim2.fromScale(0.5, 0.5), ZIndex = 1, Parent = base,
-    }, { Round(KNOB / 2) })
-
-    local held -- the finger (or mouse button) on the stick
-    local function Release()
-        if not held then return end
-        held = nil
-        Cx.stick = nil
-        Tween(knob, Quick, { Position = UDim2.fromScale(0.5, 0.5) })
-        pcall(function() Player:Move(Vector3.zero, true) end)
-    end
-    local function Aim(input)
-        local reach = (SIZE - KNOB) / 2 + 12
-        local d = Vector2.new(input.Position.X, input.Position.Y) - (base.AbsolutePosition + base.AbsoluteSize / 2)
-        if d.Magnitude > reach then d = d.Unit * reach end
-        knob.Position = UDim2.new(0.5, d.X, 0.5, d.Y)
-        local push = d / reach
-        -- a small push walks slowly, a full push at full speed; the very middle does nothing
-        Cx.stick = push.Magnitude > 0.15 and Vector3.new(push.X, 0, push.Y) or Vector3.zero
-    end
-    base.InputBegan:Connect(function(input)
-        local it = input.UserInputType
-        if held or (it ~= Enum.UserInputType.Touch and it ~= Enum.UserInputType.MouseButton1) then return end
-        held = input
-        Aim(input)
-    end)
-    Bind(UIS.InputChanged, function(input)
-        if not held then return end
-        local mouse = held.UserInputType == Enum.UserInputType.MouseButton1
-        if input == held or (mouse and input.UserInputType == Enum.UserInputType.MouseMovement) then Aim(input) end
-    end)
-    Bind(UIS.InputEnded, function(input)
-        if held and (input == held or (input.UserInputType == held.UserInputType and held.UserInputType == Enum.UserInputType.MouseButton1)) then
-            Release()
-        end
-    end)
-    Bind(UIS.WindowFocusReleased, Release)
-
-    function Cx.ShowStick(on)
-        pcall(function() RunService:UnbindFromRenderStep("TokiMekiWalk") end)
-        Release()
-        base.Visible = on
-        if not on then return end
-        RunService:BindToRenderStep("TokiMekiWalk", Enum.RenderPriority.Input.Value + 1, function()
-            if Cx.stick then Player:Move(Cx.stick, true) end -- true: forward = where the camera looks
-        end)
-    end
-    ToggleRow(Pages.character, "walk stick", "drag the heart to walk · for phones", "WalkStick", Cx.ShowStick)
-    if S.WalkStick then Cx.ShowStick(true) end
 end
 Cx.NumberRow(Pages.character, "walk speed", "blank = game default", "16", function(n)
     Cx.walk = n
@@ -7552,7 +7493,6 @@ local function Cleanup()
     if Cx.Untame then pcall(Cx.Untame) end
     if Cx.ResetAnims then pcall(Cx.ResetAnims) end
     if Cx.RemovePlatform then pcall(Cx.RemovePlatform) end
-    if Cx.ShowStick then pcall(Cx.ShowStick, false) end
     if Cx.ShowWalk then pcall(Cx.ShowWalk, false) end
     if S.Shaders then pcall(env.CherryLoader_Shaders, false) end
     env.CherryLoader_Shaders = nil

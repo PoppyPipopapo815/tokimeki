@@ -27,7 +27,7 @@ The first run downloads the images and the emote list, so it takes a little long
 | Tab | What it does |
 | --- | --- |
 | **Protect** | Shield against kill parts, the void and ragdoll, anti-fling and anti-AFK. Extra switches for anti-teleport, anti-trap, anti-spam and auto rejoin |
-| **Character** | Slow walk, an optional on-screen walk stick, fly, walk speed, jump power, respawn checkpoint and a double-click teleport tool |
+| **Character** | Slow walk, fly, walk speed, jump power, respawn checkpoint and a double-click teleport tool |
 | **Players** | Player profiles with view, teleport, ride and copy avatar |
 | **Emotes** | 541 emotes with search, favorites and speed keys you can change |
 | **Animation** | 20 animation styles for walk, run, fall, jump, swim, climb and idle. Mix them freely; other players see them too (R15 only) |
@@ -41,7 +41,7 @@ The first run downloads the images and the emote list, so it takes a little long
 | `Right Shift` | Open or close the window |
 | `−` button | Shrink the window to a draggable icon. Everything keeps running |
 | `X` button | Close the script completely, protection included |
-| `Left Shift` | Walk instead of run: tap to switch, hold for a moment |
+| `Left Shift` | Walk instead of run while **Character → Walk** is on: tap to switch, or hold |
 | `Q` `E` `R` `F` `Y` | Emote speed: reverse, slow-mo, normal, fast, hyper |
 
 Emote keys can be changed in **Emotes → Edit**, the walk key in **Character → Walk key**. Shift Lock also uses `Left Shift`, so change the walk key if you use both.
