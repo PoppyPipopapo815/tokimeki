@@ -50,6 +50,7 @@ Your profile, the game and server you're in, and live ping and FPS.
 | **Walk** | Walk slowly instead of running, with a key you can change |
 | **Walk speed and jump power** | Set your own numbers, or leave them blank for the game's default |
 | **Fly** | Fly at the speed you choose, and stay in the air when you stop |
+| **Free cam** | Move the camera around without your character |
 | **Quick reset** | Respawn right where you're standing |
 | **Checkpoint** | Save a spot and respawn there after dying |
 | **Teleport tool** | Hold it and double-click a spot to go there |
@@ -57,8 +58,6 @@ Your profile, the game and server you're in, and live ping and FPS.
 ### Players
 
 Search for a player and tap their name to open their profile. From there you can teleport to them, view them, sit on their head, ride on their back, stand beside them or copy their avatar. Tap **STOP COPY** to get your own look back. Only you see the copied avatar.
-
-**Free cam** is the first row of this tab. It moves the camera around without your character.
 
 ### Emotes
 
@@ -106,7 +105,8 @@ Emote keys can be changed in **Emotes â†’ Edit**, the walk key in **Character â†
 
 ## Requirements
 
-- An executor that supports `HttpGet` and `loadstring`.
+- An executor that supports `HttpGet` and `loadstring`. Seen working in Solara and Xeno.
+- To see the pictures and keep your settings, it also needs file support (`writefile` and `getcustomasset`).
 - `getcustomasset`, `readfile` and `writefile` for the artwork and saved settings.
 
 Your settings, including the switches you left on, are saved on your own PC, in the executor's `workspace/cherryloader` folder.

@@ -90,6 +90,22 @@ end
 ------------------------------------------------------------
 local DIR = "cherryloader"
 
+-- Executors differ in what they offer, so nothing here counts on one of them.
+function Cx.Folder(path) -- makes the folder when it isn't there
+    if not makefolder then return end
+    local ok, there = pcall(function() return isfolder(path) end)
+    if not (ok and there) then pcall(makefolder, path) end
+end
+function Cx.Get(url) -- downloads text or a picture
+    local ok, body = pcall(function() return game:HttpGet(url) end)
+    if ok and type(body) == "string" then return body end
+    local ask = request or http_request or (type(syn) == "table" and syn.request)
+    if not ask then error("this executor can't download", 0) end
+    local r = ask({ Url = url, Method = "GET" })
+    if type(r) ~= "table" or r.StatusCode ~= 200 or type(r.Body) ~= "string" then error("download failed", 0) end
+    return r.Body
+end
+
 local function ReadJSON(name, default)
     if not (isfile and readfile) then return default end
     local ok, data = pcall(function()
@@ -104,7 +120,7 @@ end
 local function WriteJSON(name, data)
     if not writefile then return end
     pcall(function()
-        if makefolder and isfolder and not isfolder(DIR) then makefolder(DIR) end
+        Cx.Folder(DIR)
         writefile(DIR .. "/" .. name, HttpService:JSONEncode(data))
     end)
 end
@@ -120,15 +136,15 @@ local function Asset(name)
     local ok, url = pcall(function()
         -- first run on a new PC: get the missing image from our own GitHub repo
         if not isfile(path) and writefile then
-            if makefolder and isfolder and not isfolder(DIR) then makefolder(DIR) end
-            local png = game:HttpGet(Cx.repo .. name)
+            Cx.Folder(DIR)
+            local png = Cx.Get(Cx.repo .. name)
             if type(png) == "string" and png:sub(2, 4) == "PNG" then writefile(path, png) end
         end
         if not isfile(path) then return "" end
         if writefile then
             local stamped = DIR .. "/cache/" .. Cx.art .. "_" .. name
             if not isfile(stamped) then
-                if makefolder and isfolder and not isfolder(DIR .. "/cache") then makefolder(DIR .. "/cache") end
+                Cx.Folder(DIR .. "/cache")
                 writefile(stamped, readfile(path))
             end
             return getcustomasset(stamped)
@@ -138,8 +154,9 @@ local function Asset(name)
     return ok and url or ""
 end
 
-if isfile and not isfile(DIR .. "/emblem.png") then -- the first time here
+if isfile and writefile and getcustomasset then -- the first time here
     pcall(function()
+        if isfile(DIR .. "/emblem.png") then return end
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "TokiMeki Loader", Text = "Getting the pictures. Only the first time takes this long.", Duration = 8,
         })
@@ -474,10 +491,11 @@ local GUI = New("ScreenGui", {
 
 local parented = false
 if gethui then
-    parented = pcall(function() GUI.Parent = gethui() end)
+    -- some executors have gethui but it gives nothing back: the window would be nowhere
+    parented = pcall(function() GUI.Parent = gethui() end) and GUI.Parent ~= nil
 end
 if not parented then
-    parented = pcall(function() GUI.Parent = game:GetService("CoreGui") end)
+    parented = pcall(function() GUI.Parent = game:GetService("CoreGui") end) and GUI.Parent ~= nil
 end
 if not parented then
     GUI.Parent = Player:WaitForChild("PlayerGui")
@@ -2825,7 +2843,7 @@ end)
 local EmoteList = ReadJSON("emotes.json", {})
 if #EmoteList == 0 then -- first run on a new PC: get the emote list from our GitHub repo
     pcall(function()
-        EmoteList = HttpService:JSONDecode(game:HttpGet(Cx.repo .. "emotes.json"))
+        EmoteList = HttpService:JSONDecode(Cx.Get(Cx.repo .. "emotes.json"))
         WriteJSON("emotes.json", EmoteList)
     end)
 end
@@ -3830,6 +3848,14 @@ Cx.NumberRow(Pages.character, "fly speed", "how fast you fly", "50", function(n)
     Cx.flySpeed = math.clamp(n or 50, 1, 1000)
     Notify("fly speed " .. Cx.flySpeed)
 end)
+ToggleRow(Pages.character, "free cam", "wasd + q/e · right-click look", "Freecam", function(on)
+    if on then
+        if Cx.flying then Cx.StopFly() end
+        StartFreecam()
+    else
+        StopFreecam()
+    end
+end)
 
 Section(Pages.character, "respawn")
 ButtonRow(Pages.character, "quick reset", "respawn where you stand", "RESET", QuickReset)
@@ -4309,8 +4335,8 @@ function Cx.BuildShaders()
     local function SkyPicture(name)
         local path = DIR .. "/" .. name
         if not isfile(path) then
-            if makefolder and isfolder and not isfolder(DIR) then makefolder(DIR) end
-            local png = game:HttpGet(Cx.repo .. name)
+            Cx.Folder(DIR)
+            local png = Cx.Get(Cx.repo .. name)
             assert(png:sub(2, 4) == "PNG", "download failed")
             writefile(path, png)
         end
@@ -4855,7 +4881,7 @@ function Cx.BuildShaders()
         pcall(function()
             local path = DIR .. "/clouds.bin"
             if not isfile(path) then
-                local data = game:HttpGet(Cx.repo .. "clouds.bin")
+                local data = Cx.Get(Cx.repo .. "clouds.bin")
                 if #data == 192 * 192 then writefile(path, data) end
             end
             local data = readfile(path)
@@ -4876,6 +4902,7 @@ function Cx.BuildShaders()
         local cloud = { [0] = cc.R * 255, [1] = cc.G * 255, [2] = cc.B * 255 }
         local mask = CloudMap()
         Made.count += 1
+        Cx.Folder(DIR .. "/cache")
         local files, ids = {}, {}
         for i, f in ipairs({ { "side", 192, 0 }, { "up", 64, 1 }, { "down", 64, -1 } }) do
             local path = DIR .. "/cache/wheel_" .. math.floor(tick()) .. "_" .. Made.count .. "_" .. f[1] .. ".png"
@@ -5684,7 +5711,7 @@ Cx.Part(function()
             local ok, res = pcall(function()
                 local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100&excludeFullGames=true")
                     :format(game.PlaceId)
-                return HttpService:JSONDecode(game:HttpGet(url))
+                return HttpService:JSONDecode(Cx.Get(url))
             end)
             if not ok then
                 PopStatus.Text = "couldn't load servers, press HOP again"
@@ -5764,16 +5791,6 @@ local EmptyLabel = Label({
     Visible = false,
     Parent = PlayerScroll,
 }, F.Display)
-
--- first in the list, above everyone's names; it scrolls away with them
-ToggleRow({ Frame = PlayerScroll, Next = function() return -1 end }, "free cam", "wasd + q/e · right-click look", "Freecam", function(on)
-    if on then
-        if Cx.flying then Cx.StopFly() end
-        StartFreecam()
-    else
-        StopFreecam()
-    end
-end)
 
 local Dock = New("Frame", {
     BackgroundTransparency = 1,
