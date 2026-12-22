@@ -30,7 +30,7 @@ The first run downloads the images and the emote list, so it takes a little long
 | **Character** | Fly, walk speed, jump power, respawn checkpoint and a double-click teleport tool |
 | **Players** | Player profiles with view, teleport, follow, ride and copy avatar |
 | **Emotes** | 541 emotes with search, favorites and speed keys you can change |
-| **Shaders** | Six presets and sliders for color, light, blur and more, only on your screen |
+| **Shaders** | Seven presets and sliders for color, light, blur and more, only on your screen |
 | **Misc** | Loader colors, sky floor, free cam, time of day, FPS saver and server hop |
 
 ## Controls

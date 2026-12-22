@@ -52,6 +52,16 @@ local Cx = {
     checkpoint = nil,      -- saved spot you respawn at after dying
 }
 
+-- adds up the time our own every-frame code takes; HOME shows it as "script load"
+Cx.spent = 0
+function Cx.Timed(fn)
+    return function(...)
+        local t0 = os.clock()
+        fn(...)
+        Cx.spent += os.clock() - t0
+    end
+end
+
 ------------------------------------------------------------
 -- Files (Solara workspace/cherryloader)
 ------------------------------------------------------------
@@ -1377,6 +1387,7 @@ local function RestoreMyTouch()
 end
 
 local function RestoreThreats()
+    Cx.scanId = (Cx.scanId or 0) + 1 -- stops a map scan that's still running
     for part, orig in pairs(Ghosted) do
         if part and part.Parent then
             part.CanCollide = orig[1]
@@ -1413,12 +1424,34 @@ local function Ghost(part)
     part.CanTouch = false
 end
 
-local function NameIsThreat(inst)
-    local n = string.lower(inst.Name)
-    for _, w in ipairs(ThreatWords) do
-        if n:find(w, 1, true) then return true end
+-- does a name contain one of these words? Maps reuse the same names thousands of
+-- times, so each name is searched once and the answer is remembered.
+function Cx.NameHas(memo, words, name, whole)
+    local hit = memo.seen[name]
+    if hit ~= nil then return hit end
+    if memo.count > 5000 then -- games that make up random names: don't grow forever
+        memo.seen, memo.count = {}, 0
     end
-    return false
+    hit = false
+    local n = string.lower(whole and name:gsub("(%l)(%u)", "%1 %2") or name)
+    for _, w in ipairs(words) do
+        if whole then
+            if n:find("%f[%a]" .. w .. "%f[%A]") then hit = true break end
+        elseif n:find(w, 1, true) then
+            hit = true
+            break
+        end
+    end
+    memo.seen[name] = hit
+    memo.count += 1
+    return hit
+end
+Cx.threatMemo = { seen = {}, count = 0 }
+Cx.damageMemo = { seen = {}, count = 0 }
+Cx.waterMemo = { seen = {}, count = 0 }
+Cx.safeMemo = { seen = {}, count = 0 }
+local function NameIsThreat(inst)
+    return Cx.NameHas(Cx.threatMemo, ThreatWords, inst.Name)
 end
 
 local function IsThreat(part)
@@ -1436,18 +1469,21 @@ end
 -- kill bricks, lava, spikes: they hurt you through Touched, which your own client
 -- reports. With the shield up those parts stop counting touches on your screen,
 -- so the game never hears you touched them. You can still stand on them.
-Cx.DamageWords = { "kill", "lava", "damage", "hurt", "death", "deadly", "acid", "spike", "poison", "toxic", "burn", "fire", "magma", "void", "water", "ocean", "sea", "lake", "pond", "river", "drown" }
+Cx.DamageWords = { "kill", "lava", "damage", "hurt", "death", "deadly", "acid", "spike", "poison", "toxic", "burn", "fire", "magma", "void", "water", "ocean", "drown" }
+-- short words that hide inside others ("sea" in "Seat", "river" in "DriverSeat"):
+-- these only count as a whole word
+Cx.WaterWords = { "sea", "lake", "pond", "river" }
 function Cx.IsDamagePart(part)
     if not part:IsA("BasePart") then return false end
     local char = Player.Character
     if char and part:IsDescendantOf(char) then return false end
+    if part:IsA("Seat") or part:IsA("VehicleSeat") then return false end
+    if Cx.NameHas(Cx.safeMemo, SafeWords, part.Name) then return false end
     local node = part
     for _ = 1, 2 do
         if not node or node == workspace then break end
-        local n = string.lower(node.Name)
-        for _, w in ipairs(Cx.DamageWords) do
-            if n:find(w, 1, true) then return true end
-        end
+        if Cx.NameHas(Cx.damageMemo, Cx.DamageWords, node.Name)
+            or Cx.NameHas(Cx.waterMemo, Cx.WaterWords, node.Name, true) then return true end
         node = node.Parent
     end
     return false
@@ -1459,9 +1495,45 @@ function Cx.NoTouch(part)
 end
 
 local function ScanThreats()
+    Cx.scanId = (Cx.scanId or 0) + 1
+    local my = Cx.scanId
+    local sliceEnd = os.clock() + 0.003
     for _, d in ipairs(workspace:GetDescendants()) do
-        if IsThreat(d) then Ghost(d) elseif Cx.IsDamagePart(d) then Cx.NoTouch(d) end
+        if d:IsA("BasePart") then
+            if IsThreat(d) then Ghost(d) elseif Cx.IsDamagePart(d) then Cx.NoTouch(d) end
+        end
+        if os.clock() > sliceEnd then -- at most 3 ms of each frame, so big maps don't freeze
+            task.wait()
+            if my ~= Cx.scanId then return end
+            sliceEnd = os.clock() + 0.003
+        end
     end
+end
+
+-- a body's parts, listed once and reused. The list is rebuilt when something is
+-- added to the body (a tool, an accessory) and about twice a second anyway.
+Cx.bodies = setmetatable({}, { __mode = "k" })
+function Cx.Body(char)
+    local e = Cx.bodies[char]
+    local now = os.clock()
+    if e and now < e.at then return e end
+    if not e then
+        e = {}
+        Cx.bodies[char] = e
+        Bind(char.ChildAdded, function() e.at = 0 end)
+    end
+    e.at = now + 0.5 + math.random() * 0.2 -- spread out, so not every body lands on one frame
+    e.parts, e.others, e.decals = {}, {}, {}
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            table.insert(e.parts, d)
+        elseif d:IsA("Decal") then
+            table.insert(e.decals, d)
+        elseif MoverClasses[d.ClassName] or d:IsA("Motor6D") or d:IsA("BallSocketConstraint") then
+            table.insert(e.others, d)
+        end
+    end
+    return e
 end
 
 local resetting = false -- true while you're resetting on purpose
@@ -1500,13 +1572,13 @@ local function RepairJoints(char)
         local p0, p1 = char:FindFirstChild(j.p0), char:FindFirstChild(j.p1)
         if parent and p0 and p1 then
             local m = parent:FindFirstChild(j.name)
-            if not (m and m:IsA("Motor6D")) then
+            if not m then
                 m = Instance.new("Motor6D")
                 m.Name = j.name
                 m.Part0, m.Part1, m.C0, m.C1 = p0, p1, j.c0, j.c1
                 m.Parent = parent
                 fixed += 1
-            elseif not m.Enabled then
+            elseif m:IsA("Motor6D") and not m.Enabled then
                 m.Enabled = true
             end
         end
@@ -1540,8 +1612,8 @@ local function BreakForeignJoints(onlyAttackers)
     local char = Player.Character
     if not char or not char:IsDescendantOf(workspace) then return 0 end
     local n = 0
-    for _, p in ipairs(char:GetDescendants()) do
-        if p:IsA("BasePart") and p:IsDescendantOf(workspace) then
+    for _, p in ipairs(Cx.Body(char).parts) do
+        if p:IsDescendantOf(workspace) then
             local ok, joints = pcall(function() return p:GetJoints() end)
             if ok then
                 for _, j in ipairs(joints) do
@@ -1752,9 +1824,11 @@ local function StripClone(model)
 end
 
 local function SetMineHidden(char, hidden)
-    for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") or d:IsA("Decal") then
-            d.LocalTransparencyModifier = hidden and 1 or 0
+    local want = hidden and 1 or 0
+    local body = Cx.Body(char)
+    for _, list in ipairs({ body.parts, body.decals }) do
+        for _, d in ipairs(list) do
+            if d.LocalTransparencyModifier ~= want then d.LocalTransparencyModifier = want end
         end
     end
 end
@@ -1923,8 +1997,13 @@ local function QuickReset()
     -- hide the old body so you don't watch it fall apart while the game respawns you
     StopMirror()
     SetMineHidden(char, true)
+    local hideUntil = os.clock() + 12 -- if the game never respawns you, don't keep doing this forever
     RunService:BindToRenderStep("CherryResetHide", Enum.RenderPriority.Camera.Value + 2, function()
-        if char.Parent then SetMineHidden(char, true) end
+        if not char.Parent or os.clock() > hideUntil then
+            pcall(function() RunService:UnbindFromRenderStep("CherryResetHide") end)
+            return
+        end
+        SetMineHidden(char, true)
     end)
     local conn
     conn = Player.CharacterAdded:Connect(function()
@@ -2138,7 +2217,9 @@ end
 -- part of the shield: the void can't delete you
 function Cx.SetVoidSafe(on)
     pcall(function()
-        workspace.FallenPartsDestroyHeight = on and (0 / 0) or Cx.defaultFallY
+        -- not "never": pieces would fall forever and the physics would never rest.
+        -- The shield brings you back long before this depth.
+        workspace.FallenPartsDestroyHeight = on and -50000 or Cx.defaultFallY
     end)
 end
 
@@ -2171,7 +2252,7 @@ function Cx.IsOwnMoveAnim(track, char)
 end
 -- while the shield is up: full health, other people's animations on you stopped,
 -- and if you drop below the map you're put back where you last stood
-Bind(RunService.Heartbeat, function()
+Bind(RunService.Heartbeat, Cx.Timed(function()
     if not S.Shield or resetting then return end
     local char, root, hum = GetParts()
     if not (root and hum) then return end
@@ -2221,9 +2302,10 @@ Bind(RunService.Heartbeat, function()
     end
     -- forced poses (someone else's tool or script playing an animation on you):
     -- action-priority tracks that aren't your emote, while you hold no tool
-    if not char:FindFirstChildOfClass("Tool") then
+    if os.clock() >= (Cx.poseAt or 0) and not char:FindFirstChildOfClass("Tool") then
+        Cx.poseAt = os.clock() + 0.1
         local animator = hum:FindFirstChildOfClass("Animator")
-        if animator then
+        if animator and not (Cx.IsSitting and Cx.IsSitting(char, root, hum)) then
             -- anything that plays while you're walking, running, jumping or falling is
             -- your own movement animation: it's remembered and never stopped
             Cx.ownAnims = Cx.ownAnims or {}
@@ -2246,7 +2328,7 @@ Bind(RunService.Heartbeat, function()
             end
         end
     end
-end)
+end))
 
 -- emote speed keys (rebind them on the EMOTES tab; saved to emotekeys.json)
 Cx.EmoteDefaults = {
@@ -2430,6 +2512,7 @@ local function SetupCharacter(char)
     Cx.emoteTrack = nil
 
     lookReadyAt = math.huge
+    table.clear(JointSnap) -- the old body's joints; the new body's are read a second later
     table.insert(CharConnections, char.DescendantAdded:Connect(function(obj)
         if not S.Shield then return end
         -- effects added after you've loaded come from someone else's tool (laser etc.)
@@ -2731,6 +2814,7 @@ do
     Section(page, "your connection")
     local ping = Info("ping", "")
     local fps = Info("fps", "")
+    local load = Info("script load", "")
     local exec = "unknown"
     pcall(function()
         if identifyexecutor then
@@ -2757,12 +2841,17 @@ do
             ping.Text = ms and (ms .. " ms") or "unknown"
             local now = tick()
             fps.Text = tostring(math.floor(frames / math.max(now - started, 0.001) + 0.5))
+            local cost = Cx.spent / math.max(frames, 1) * 1000
+            load.Text = string.format("%.2f ms per frame  ·  %s", cost,
+                cost < 1 and "light" or cost < 4 and "medium" or "heavy")
+            Cx.spent = 0
             frames, started = 0, now
             task.wait(1)
         end
     end)
 end
 
+task.wait() -- a breath between pages: building them all in one frame made the game hitch
 local PlayerPage = ScrollPage("protect")
 -- character and misc pages live in Pages (no new locals: the main chunk is at its limit)
 ScrollPage("character")
@@ -2813,6 +2902,7 @@ ButtonRow(PlayerPage, "unstick", "frees you when you're stuck", "FREE ME", funct
     Notify(n > 0 and ("freed from " .. n .. " weld(s)") or "popped you free")
 end)
 
+task.wait()
 Section(Pages.character, "movement")
 Cx.NumberRow(Pages.character, "walk speed", "blank = game default", "16", function(n)
     Cx.walk = n
@@ -3123,6 +3213,7 @@ do
         exposure = 0, brightness = 0, contrast = 0, saturation = 0,
         warmth = 0, bloom = 0, sunrays = 0, blur = 0, depth = 0,
         vignette = 0, halftone = 0,
+        miami = 0, -- purple-pink-orange sunset over the whole screen
         strength = 1, -- scales the whole filter; presets keep it
     }
     local stored = ReadJSON("shaders.json", nil)
@@ -3178,13 +3269,21 @@ do
         fx.cc.Brightness = FX.brightness * m
         fx.cc.Contrast = FX.contrast * m
         fx.cc.Saturation = math.max(FX.saturation * m, -1)
-        fx.cc.TintColor = Tint(math.clamp(FX.warmth * m, -1, 1))
+        local miami = math.clamp(FX.miami * m, 0, 1)
+        local tint = Tint(math.clamp(FX.warmth * m, -1, 1))
+        local pink = WHITE:Lerp(Color3.fromRGB(255, 178, 238), miami)
+        fx.cc.TintColor = Color3.new(tint.R * pink.R, tint.G * pink.G, tint.B * pink.B)
         fx.bloom.Intensity = FX.bloom * m
         fx.bloom.Threshold = math.max(1 - FX.bloom * m * 0.35, 0.2)
         fx.rays.Intensity = FX.sunrays * m
         fx.blur.Size = FX.blur * m
         fx.dof.FarIntensity = math.clamp(FX.depth * m, 0, 1)
         fx.dof.Enabled = FX.depth * m > 0
+        fx.bloom.Enabled = FX.bloom * m > 0
+        fx.rays.Enabled = FX.sunrays * m > 0
+        fx.blur.Enabled = FX.blur * m > 0
+        fx.cc.Enabled = FX.brightness ~= 0 or FX.contrast ~= 0 or FX.saturation ~= 0 or FX.warmth ~= 0
+            or miami > 0
         -- vignette + half tone are drawn over the screen, under cherry's window
         if not fx.screen then
             fx.screen = New("Frame", {
@@ -3206,6 +3305,20 @@ do
                 local g = New("UIGradient", { Rotation = sd[3], Parent = e })
                 table.insert(fx.edges, { frame = e, grad = g })
             end
+            -- miami sky: deep purple on top, hot pink in the middle, orange at the bottom
+            fx.sky = New("Frame", {
+                BackgroundColor3 = WHITE, BorderSizePixel = 0,
+                Size = UDim2.fromScale(1, 1), ZIndex = 0, Parent = fx.screen,
+            })
+            fx.skyFade = New("UIGradient", {
+                Rotation = 90, Parent = fx.sky,
+                Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Color3.fromRGB(84, 28, 170)),
+                    ColorSequenceKeypoint.new(0.35, Color3.fromRGB(190, 45, 190)),
+                    ColorSequenceKeypoint.new(0.62, Color3.fromRGB(255, 70, 150)),
+                    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 150, 80)),
+                }),
+            })
             fx.dots = New("ImageLabel", {
                 Image = A.halftone, ImageColor3 = Color3.new(0, 0, 0),
                 ScaleType = Enum.ScaleType.Tile, TileSize = UDim2.fromOffset(10, 10),
@@ -3221,6 +3334,12 @@ do
                 NumberSequenceKeypoint.new(1, 1),
             })
         end
+        fx.sky.Visible = miami > 0
+        fx.skyFade.Transparency = NumberSequence.new({ -- strongest in the sky, light near the ground
+            NumberSequenceKeypoint.new(0, 1 - miami * 0.42),
+            NumberSequenceKeypoint.new(0.5, 1 - miami * 0.26),
+            NumberSequenceKeypoint.new(1, 1 - miami * 0.14),
+        })
         fx.dots.Visible = FX.halftone * m > 0 and A.halftone ~= ""
         fx.dots.ImageTransparency = 1 - math.clamp(FX.halftone * m, 0, 1) * 0.55
     end
@@ -3278,12 +3397,13 @@ do
         end
     end
 
-    -- six looks, each pushed hard in its own direction so the difference is obvious
+    -- seven looks, each pushed hard in its own direction so the difference is obvious
     local PRESETS = {
         { name = "normal", v = {} },
         { name = "vivid", v = { saturation = 0.9, contrast = 0.35, bloom = 0.3 } },
         { name = "noir", v = { saturation = -1, contrast = 0.6, vignette = 0.8 } },
         { name = "sunset", v = { warmth = 1, saturation = 0.35, exposure = 0.2, bloom = 0.5, sunrays = 0.3 } },
+        { name = "miami", v = { miami = 1, saturation = 0.35, contrast = 0.15, bloom = 0.45, sunrays = 0.2, vignette = 0.3 } },
         { name = "frost", v = { warmth = -1, saturation = -0.25, brightness = 0.04, contrast = 0.15, bloom = 0.35 } },
         { name = "retro", v = { saturation = -0.55, warmth = 0.7, contrast = 0.3, vignette = 0.6, halftone = 0.7 } },
     }
@@ -3478,6 +3598,7 @@ do
     Slider("warmth", "warmth", -1, 1, function(v)
         return (v > 0 and "warm " or v < 0 and "cool " or "") .. Percent(math.abs(v))
     end, 0.02)
+    Slider("miami", "miami", 0, 1, Percent, 0.02)
     Slider("bloom", "bloom", 0, 1, Percent, 0.02)
     Slider("sun rays", "sunrays", 0, 0.4, function(v) return Percent(v / 0.4) end, 0.01)
     Slider("blur", "blur", 0, 8, function(v) return string.format("%.1f", v) end, 0.1)
@@ -3538,7 +3659,7 @@ do
             local all = workspace:GetDescendants()
             for i, o in ipairs(all) do
                 pcall(Lighten, o)
-                if i % 2000 == 0 then task.wait() end -- don't freeze the game on big maps
+                if i % 400 == 0 then task.wait() end -- don't freeze the game on big maps
             end
             fpsConn = workspace.DescendantAdded:Connect(function(o)
                 pcall(Lighten, o)
@@ -4947,6 +5068,7 @@ end)
 
 end
 
+task.wait()
 -- side column, top to bottom
 AddTab("home", 0)
 AddTab("protect", 1)
@@ -4977,6 +5099,25 @@ end
 local seatCheckAt, seatCache = 0, false
 local function IsSitting(char, root, hum)
     if hum.SeatPart or hum.Sit then return true end
+    if root.Anchored and root ~= fc.anchored then
+        -- held in place right next to a chair: that's the game sitting you down
+        if Cx.overlapFor ~= char then
+            Cx.overlapFor = char
+            Cx.overlap.FilterDescendantsInstances = { char }
+        end
+        if tick() >= (Cx.chairAt or 0) then
+            Cx.chairAt = tick() + 0.2
+            Cx.nearChair = false
+            for _, p in ipairs(workspace:GetPartBoundsInRadius(root.Position, 4, Cx.overlap)) do
+                if p:IsA("Seat") or p:IsA("VehicleSeat") or (IsFurniture(p)
+                    and not p:FindFirstAncestorOfClass("Tool")) then
+                    Cx.nearChair = true
+                    break
+                end
+            end
+        end
+        return Cx.nearChair
+    end
     if tick() < seatCheckAt then return seatCache end
     seatCheckAt = tick() + 0.2
     seatCache = false
@@ -4992,6 +5133,8 @@ local function IsSitting(char, root, hum)
     end
     return seatCache
 end
+
+Cx.IsSitting = IsSitting -- the shield's health loop further up needs it too
 
 local function Clamp(root, hum)
     if not (S.Shield or S.AntiFling) then return false end
@@ -5030,29 +5173,38 @@ Bind(workspace.DescendantAdded, function(obj)
 end)
 
 -- before physics
-Bind(RunService.Stepped, function()
+Bind(RunService.Stepped, Cx.Timed(function()
     local char, root, hum = GetParts()
     if not char then return end
 
     local phasing = riding ~= nil or tick() < phaseUntil
-    for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") then
+    if phasing or S.Shield then
+        local body = Cx.Body(char)
+        local sitting = S.Shield and IsSitting(char, root, hum)
+        for _, d in ipairs(body.parts) do
             if phasing and d.CanCollide then d.CanCollide = false end
-            if S.Shield and d.Anchored and d ~= fc.anchored then d.Anchored = false end
-        elseif S.Shield then
-            if MoverClasses[d.ClassName] and not d:GetAttribute("CherryOwn") then
-                d:Destroy()
-            elseif d:IsA("Motor6D") and not d.Enabled then
-                d.Enabled = true
-            elseif d:IsA("BallSocketConstraint") and d.Enabled then
-                d.Enabled = false
+            if S.Shield and not sitting and d.Anchored and d ~= fc.anchored then d.Anchored = false end
+        end
+        if S.Shield then
+            for _, d in ipairs(body.others) do
+                if MoverClasses[d.ClassName] then
+                    if d.Parent and not d:GetAttribute("CherryOwn") then d:Destroy() end
+                elseif d:IsA("Motor6D") then
+                    if not d.Enabled then d.Enabled = true end
+                elseif d.Enabled then
+                    d.Enabled = false
+                end
             end
         end
     end
 
-    if S.Shield then
+    if S.Shield and os.clock() >= (Cx.nearAt or 0) then
+        Cx.nearAt = os.clock() + 0.03
         -- anything flying at you passes through
-        Cx.overlap.FilterDescendantsInstances = { char }
+        if Cx.overlapFor ~= char then
+            Cx.overlapFor = char
+            Cx.overlap.FilterDescendantsInstances = { char }
+        end
         for _, p in ipairs(workspace:GetPartBoundsInRadius(root.Position, 12, Cx.overlap)) do
             if not Ghosted[p] and not p.Anchored
                 and (p.AssemblyLinearVelocity.Magnitude > 10 or IsThreat(p)) then
@@ -5067,8 +5219,8 @@ Bind(RunService.Stepped, function()
     if S.AntiFling then
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= Player and plr.Character then
-                for _, part in ipairs(plr.Character:GetDescendants()) do
-                    if part:IsA("BasePart") and part.CanCollide then
+                for _, part in ipairs(Cx.Body(plr.Character).parts) do
+                    if part.CanCollide then
                         part.CanCollide = false
                         NoCollided[part] = true
                     end
@@ -5078,14 +5230,15 @@ Bind(RunService.Stepped, function()
     end
 
     -- fly moves you faster than walking, so the speed clamp sits out while you fly
-    if not riding and not Cx.flying and not fc.anchored and not IsSitting(char, root, hum) then
+    if (S.Shield or S.AntiFling) and not riding and not Cx.flying and not fc.anchored
+        and not IsSitting(char, root, hum) then
         Clamp(root, hum)
     end
-end)
+end))
 
 -- after physics
 local slowTimer, followTimer = 0, 0
-Bind(RunService.Heartbeat, function(dt)
+Bind(RunService.Heartbeat, Cx.Timed(function(dt)
     if spectating then
         if not spectating.Parent then
             StopSpectate()
@@ -5174,7 +5327,7 @@ Bind(RunService.Heartbeat, function(dt)
             if hum.Health < hum.MaxHealth and not resetting then hum.Health = hum.MaxHealth end
         end
     end
-end)
+end))
 
 ------------------------------------------------------------
 -- Cleanup / unload
@@ -5182,6 +5335,7 @@ end)
 local function Cleanup()
     Alive = false
     pcall(function() RunService:UnbindFromRenderStep("TokiMekiMouse") end)
+    pcall(function() RunService:UnbindFromRenderStep("CherryResetHide") end)
     StopRide()
     StopSpectate()
     following = nil
@@ -5425,7 +5579,7 @@ function Cx.BeamShow(opts)
                 Position = UDim2.new(-0.3, -w, line.Position.Y.Scale, 0),
             })
             task.delay(0.5, function() line:Destroy() end)
-            task.wait(0.016)
+            task.wait(0.05)
         end
     end)
 
@@ -5455,7 +5609,7 @@ function Cx.BeamShow(opts)
                 end)
                 task.delay(1.2, function() h:Destroy() end)
             end
-            task.wait(0.05)
+            task.wait(0.11)
         end
     end)
     -- 4. the emblem: huge, on the left side, tilted, half off the screen
