@@ -145,7 +145,49 @@ local C = {
     Depth  = Color3.fromRGB(12, 10, 12),     -- hard offset shadows
     Baby   = Color3.fromRGB(255, 140, 195),  -- second card shadow: pink
     Sub    = Color3.fromRGB(140, 40, 95),    -- secondary text
+    Title  = Color3.fromRGB(255, 79, 154),   -- first letter of row names
 }
+
+-- color themes: every pink above moves to another hue. Black, white and yellow stay.
+-- The pick is saved in cherryloader/theme.json and loaded here, before anything is drawn.
+do
+    local KEYS = { "Ink2", "Ink3", "Hot", "Cherry", "Blush", "Pink2", "Dim", "Base", "Baby", "Sub", "Title" }
+    local PINK = {}
+    for _, k in ipairs(KEYS) do PINK[k] = C[k] end
+    -- { name, hue in degrees, brightness of the strong colors (white text sits on them) }
+    Cx.THEMES = {
+        { "pink" }, { "red", 356, 1 }, { "orange", 20, 0.95 }, { "green", 145, 0.7 },
+        { "teal", 182, 0.75 }, { "blue", 215, 1 }, { "purple", 270, 1 }, { "mono" },
+    }
+    local MONO = {
+        Ink2 = 226, Ink3 = 208, Hot = 88, Cherry = 52, Blush = 238, Pink2 = 168,
+        Dim = 120, Base = 246, Baby = 168, Sub = 70, Title = 100,
+    }
+    local DEEP = { Hot = true, Cherry = true, Sub = true, Dim = true, Title = true }
+    function Cx.Palette(theme)
+        local out = {}
+        for _, k in ipairs(KEYS) do
+            if theme[1] == "mono" then
+                out[k] = Color3.fromRGB(MONO[k], MONO[k], MONO[k] + 4)
+            elseif theme[2] then
+                local h, s, v = PINK[k]:ToHSV()
+                h = (h + (theme[2] - 330) / 360) % 1
+                out[k] = Color3.fromHSV(h, s, DEEP[k] and v * theme[3] or v)
+            else
+                out[k] = PINK[k]
+            end
+        end
+        return out
+    end
+    Cx.theme = "pink"
+    local saved = ReadJSON("theme.json", nil)
+    for _, theme in ipairs(Cx.THEMES) do
+        if type(saved) == "table" and saved.name == theme[1] then
+            Cx.theme = theme[1]
+            for k, c in pairs(Cx.Palette(theme)) do C[k] = c end
+        end
+    end
+end
 
 local function MakeFont(family, weight)
     local ok, f = pcall(function()
@@ -1117,7 +1159,7 @@ end
 
 local function RowText(row, name, desc, right)
     local n = Label({
-        Text = RansomTitle(name, "FF4F9A"),
+        Text = RansomTitle(name, C.Title:ToHex()),
         RichText = true,
         TextColor3 = C.Ink,
         TextSize = 22,
@@ -1177,7 +1219,7 @@ local function ToggleRow(page, name, desc, key, onToggle)
         local on = S[key]
         Paint(shape, on and C.Hot or C.Ink2, animate)
         d.TextColor3 = on and C.White or C.Sub
-        n.Text = RansomTitle(name, on and "FFFFFF" or "FF4F9A")
+        n.Text = RansomTitle(name, on and "FFFFFF" or C.Title:ToHex())
         Paint(tagChip, on and C.Ink or C.White, animate)
         tagText.Text = on and "ON" or "OFF"
         tagText.TextColor3 = on and C.Hot or C.Ink
@@ -2892,6 +2934,105 @@ do
         end
     end)
 end
+-- color theme: recolors the open window right away and saves the pick
+do
+    local function Recolor(new)
+        local map, hex = {}, {}
+        for k, c in pairs(new) do
+            map[C[k]:ToHex()] = c
+            hex[C[k]:ToHex()] = c:ToHex()
+        end
+        for k, c in pairs(new) do C[k] = c end
+        local function Swap(o, prop)
+            local c = map[o[prop]:ToHex()]
+            if c then o[prop] = c end
+        end
+        for _, o in ipairs(GUI:GetDescendants()) do
+            if not o:GetAttribute("NoTheme") then
+                if o:IsA("GuiObject") then
+                    Swap(o, "BackgroundColor3")
+                    if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+                        Swap(o, "TextColor3")
+                        Swap(o, "TextStrokeColor3")
+                        if o:IsA("TextBox") then Swap(o, "PlaceholderColor3") end
+                        if o:IsA("TextLabel") and o.RichText then
+                            o.Text = (o.Text:gsub("#(%x%x%x%x%x%x)", function(h)
+                                local to = hex[h:lower()]
+                                return to and ("#" .. to) or nil
+                            end))
+                        end
+                    elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then
+                        Swap(o, "ImageColor3")
+                    elseif o:IsA("ScrollingFrame") then
+                        Swap(o, "ScrollBarImageColor3")
+                    end
+                elseif o:IsA("UIStroke") then
+                    Swap(o, "Color")
+                elseif o:IsA("UIGradient") then
+                    local keys, changed = {}, false
+                    for i, kp in ipairs(o.Color.Keypoints) do
+                        local c = map[kp.Value:ToHex()]
+                        changed = changed or c ~= nil
+                        keys[i] = ColorSequenceKeypoint.new(kp.Time, c or kp.Value)
+                    end
+                    if changed then o.Color = ColorSequence.new(keys) end
+                end
+            end
+        end
+        -- buttons remember their normal and hover colors
+        for _, chip in pairs(TileChips) do
+            chip.base = map[chip.base:ToHex()] or chip.base
+            chip.hover = map[chip.hover:ToHex()] or chip.hover
+        end
+    end
+
+    Section(Pages.misc, "loader color")
+    local grid = New("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Pages.misc.Next(),
+        Parent = Pages.misc.Frame,
+    }, {
+        New("UIGridLayout", {
+            CellSize = UDim2.fromOffset(132, 32),
+            CellPadding = UDim2.fromOffset(10, 10),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }),
+        New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 8) }),
+    })
+    local labels = {}
+    local function Mark()
+        for name, label in pairs(labels) do
+            local up = string.upper(name)
+            label.Text = (name == Cx.theme) and ("> " .. up .. " <") or up
+        end
+    end
+    for i, theme in ipairs(Cx.THEMES) do
+        local b = New("TextButton", {
+            Text = "", AutoButtonColor = false, BackgroundTransparency = 1,
+            LayoutOrder = i, Parent = grid,
+        })
+        Shape(b, C.Ink, { Position = UDim2.fromOffset(3, 3) })
+        -- each swatch keeps its own color whatever the theme is
+        Shape(b, Cx.Palette(theme).Hot, { ZIndex = 2 }):SetAttribute("NoTheme", true)
+        labels[theme[1]] = Label({
+            Text = "", TextColor3 = C.White, TextSize = 18,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = b,
+        }, F.Display)
+        b.MouseButton1Click:Connect(function()
+            if Cx.theme == theme[1] then return end
+            Cx.theme = theme[1]
+            Recolor(Cx.Palette(theme))
+            Mark()
+            WriteJSON("theme.json", { name = theme[1] })
+            Notify(theme[1] .. " saved")
+        end)
+    end
+    Mark()
+end
+
 -- sky floor: one huge see-through floor, wider than any map, put right under your
 -- feet when you press its key (default P, rebind below). Press again anywhere to
 -- move it to your new height. Made on your screen only, so other players don't see it.
@@ -2991,13 +3132,13 @@ do
         end
     end
 
-    if FX.strength < 0.25 then FX.strength = 1 end -- 0 switched every slider off
+    if FX.strength < 0.5 then FX.strength = 1 end -- too low made every filter look off
     local fx = {}          -- effect instances while the filter is on
     local baseExposure = nil
     local redraw = {}      -- slider key -> redraw function
     local presetTiles = {} -- { tile, preset }
 
-    local WARM, COOL, WHITE = Color3.fromRGB(255, 214, 170), Color3.fromRGB(170, 205, 255), Color3.new(1, 1, 1)
+    local WARM, COOL, WHITE = Color3.fromRGB(255, 185, 120), Color3.fromRGB(130, 185, 255), Color3.new(1, 1, 1)
     local function Tint(w)
         if w >= 0 then return WHITE:Lerp(WARM, w) end
         return WHITE:Lerp(COOL, -w)
@@ -3100,7 +3241,13 @@ do
     task.spawn(function()
         while Alive do
             task.wait(0.5)
-            if S.Shaders then pcall(Apply) end
+            if S.Shaders then
+                local ok, err = pcall(Apply)
+                if not ok and not Cx.fxWarned then -- say it once instead of failing silently
+                    Cx.fxWarned = true
+                    warn("[TokiMeki] shaders: " .. tostring(err))
+                end
+            end
         end
     end)
 
@@ -3109,7 +3256,10 @@ do
         saveToken += 1
         local my = saveToken
         task.delay(1, function()
-            if my == saveToken then WriteJSON("shaders.json", FX) end
+            if my ~= saveToken then return end
+            local snap = table.clone(FX)
+            snap.on = S.Shaders and 1 or 0 -- comes back on by itself next time
+            WriteJSON("shaders.json", snap)
         end)
     end
 
@@ -3123,34 +3273,26 @@ do
             if t.preset == chosen then
                 TileColor(t.tile, C.Hot, C.White)
             else
-                TileColor(t.tile, C.White, C.Ink)
+                TileColor(t.tile, C.Ink2, C.Ink)
             end
         end
     end
 
-    -- NVIDIA Freestyle's 15 filters, rebuilt from what Roblox's lighting can do
+    -- six looks, each pushed hard in its own direction so the difference is obvious
     local PRESETS = {
-        { name = "adjustments", v = {} },
-        { name = "black & white", v = { saturation = -1, contrast = 0.15 } },
-        { name = "color", v = { saturation = 0.5, contrast = 0.1, brightness = 0.02 } },
-        { name = "colorblind", v = { saturation = 0.35, contrast = 0.35, warmth = -0.25 } },
-        { name = "contrast", v = { contrast = 0.6, brightness = -0.02 } },
-        { name = "depth of field", v = { depth = 0.8, blur = 0.5 } },
-        { name = "details", v = { contrast = 0.3, saturation = 0.15, brightness = -0.01 } },
-        { name = "exposure", v = { exposure = 0.7, brightness = 0.03, bloom = 0.15 } },
-        { name = "half tone", v = { halftone = 0.8, contrast = 0.35, saturation = -0.3 } },
-        { name = "mood", v = { contrast = 0.3, saturation = -0.2, warmth = -0.35, exposure = -0.3, vignette = 0.6, bloom = 0.2 } },
-        { name = "night mode", v = { warmth = 0.85, brightness = -0.06, exposure = -0.4, saturation = -0.1 } },
-        { name = "retro", v = { saturation = -0.45, warmth = 0.6, contrast = 0.2, vignette = 0.55, halftone = 0.3, bloom = 0.2 } },
-        { name = "sepia", v = { saturation = -1, warmth = 1, contrast = 0.1, brightness = 0.02 } },
-        { name = "special fx", v = { saturation = 0.8, contrast = 0.5, bloom = 0.6, sunrays = 0.25, halftone = 0.4 } },
-        { name = "vignette", v = { vignette = 0.85 } },
+        { name = "normal", v = {} },
+        { name = "vivid", v = { saturation = 0.9, contrast = 0.35, bloom = 0.3 } },
+        { name = "noir", v = { saturation = -1, contrast = 0.6, vignette = 0.8 } },
+        { name = "sunset", v = { warmth = 1, saturation = 0.35, exposure = 0.2, bloom = 0.5, sunrays = 0.3 } },
+        { name = "frost", v = { warmth = -1, saturation = -0.25, brightness = 0.04, contrast = 0.15, bloom = 0.35 } },
+        { name = "retro", v = { saturation = -0.55, warmth = 0.7, contrast = 0.3, vignette = 0.6, halftone = 0.7 } },
     }
 
     local function UsePreset(p)
         for k in pairs(FX) do
             if k ~= "strength" then FX[k] = p.v[k] or 0 end
         end
+        if FX.strength < 1 or p == PRESETS[1] then FX.strength = 1 end -- always visible; reset resets it too
         for _, draw in pairs(redraw) do draw() end
         TurnOn()
         MarkPreset(p)
@@ -3161,7 +3303,11 @@ do
     Section(page, "filter")
     ToggleRow(page, "shaders", "only you see it", "Shaders", function(on)
         if on then Apply() else Off() end
+        SaveSoon()
     end)
+    if type(stored) == "table" and stored.on == 1 then
+        task.defer(function() if Alive then TurnOn() end end)
+    end
 
     Section(page, "presets")
     local grid = New("Frame", {
@@ -3182,7 +3328,19 @@ do
         local tile = Tile(grid, string.upper(p.name), 132, false)
         tile.LayoutOrder = i
         tile.MouseButton1Click:Connect(function() UsePreset(p) end)
+        DepthShape(tile)
         table.insert(presetTiles, { tile = tile, preset = p })
+    end
+    do -- light up the preset that matches the saved sliders
+        local match
+        for _, p in ipairs(PRESETS) do
+            local same = true
+            for k, v in pairs(FX) do
+                if k ~= "strength" and math.abs(v - (p.v[k] or 0)) > 0.001 then same = false break end
+            end
+            if same then match = p end
+        end
+        MarkPreset(match)
     end
 
     -- a slider row: press anywhere on the right half of the row and drag.
@@ -3312,7 +3470,7 @@ do
 
     Section(page, "adjust")
     -- double-click any slider to put it back
-    Slider("strength", "strength", 0.25, 2, Percent, 0.05, 1)
+    Slider("strength", "strength", 0.5, 2, Percent, 0.05, 1)
     Slider("exposure", "exposure", -1, 1, Signed, 0.05)
     Slider("brightness", "brightness", -0.2, 0.2, Signed, 0.01)
     Slider("contrast", "contrast", -0.5, 1, Signed, 0.02)
@@ -3766,7 +3924,7 @@ do
         }, F.Body)
     end
     local function Line(label, value)
-        return '<font color="#8C285F"><b>' .. label .. '</b></font>   ' .. value
+        return '<font color="#' .. C.Sub:ToHex() .. '"><b>' .. label .. '</b></font>   ' .. value
     end
 
     -- actions
@@ -3798,14 +3956,13 @@ do
             TextXAlignment = Enum.TextXAlignment.Center,
             Size = UDim2.fromScale(1, 1), ZIndex = 24, Parent = b,
         }, F.Display)
-        local base = hot and C.Hot or C.Ink2
         local sc = New("UIScale", { Parent = b })
         b.MouseEnter:Connect(function()
             Paint(face, hot and C.Cherry or C.Ink3, true)
             Tween(sc, Quick, { Scale = 1.03 })
         end)
         b.MouseLeave:Connect(function()
-            Paint(face, base, true)
+            Paint(face, hot and C.Hot or C.Ink2, true)
             Tween(sc, Quick, { Scale = 1 })
         end)
         b.MouseButton1Click:Connect(function()
