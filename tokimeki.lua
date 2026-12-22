@@ -11,11 +11,28 @@ local HttpService = game:GetService("HttpService")
 
 local Player = Players.LocalPlayer
 
--- Clean up a previous run
 local env = (getgenv and getgenv()) or _G
+-- Run was clicked again while a copy is still loading (or has only just opened): one is enough.
+-- TokiMeki_Busy is the time until which new clicks are ignored. It's moved ahead while loading, so
+-- if loading ever breaks, Run works again 20 seconds later.
+do
+    local left = (tonumber(env.TokiMeki_Busy) or 0) - os.clock()
+    if left > 0 and left <= 20 then
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = "TokiMeki Loader", Text = "Already opening, one moment.", Duration = 3,
+            })
+        end)
+        return
+    end
+    env.TokiMeki_Busy = os.clock() + 20
+end
+
+-- Clean up a previous run
 for _, key in ipairs({ "CherryLoader_Cleanup", "TherapyAntiTroll_Cleanup" }) do
     if type(env[key]) == "function" then pcall(env[key]) end
 end
+env.TokiMeki_Busy = os.clock() + 20 -- cleaning up cleared it
 
 local Alive = true
 local Connections = {}
@@ -97,6 +114,7 @@ end
 Cx.art = "a1"
 Cx.repo = "https://raw.githubusercontent.com/PoppyPipopapo815/tokimeki/main/assets/"
 local function Asset(name)
+    if not Cx.loaded then env.TokiMeki_Busy = os.clock() + 20 end -- still loading
     if not (getcustomasset and isfile and readfile) then return "" end
     local path = DIR .. "/" .. name
     local ok, url = pcall(function()
@@ -120,6 +138,13 @@ local function Asset(name)
     return ok and url or ""
 end
 
+if isfile and not isfile(DIR .. "/emblem.png") then -- the first time here
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "TokiMeki Loader", Text = "Getting the pictures. Only the first time takes this long.", Duration = 8,
+        })
+    end)
+end
 local A = {
     logo = Asset("logo.png"),
     mark = Asset("mark.png"),
@@ -7850,6 +7875,7 @@ local function Cleanup()
     if GUI then GUI:Destroy() end
     env.CherryLoader_Cleanup = nil
     env.CherryLoader_SelectTab = nil
+    env.TokiMeki_Busy = nil -- closed: Run may open it again right away
 end
 env.CherryLoader_Cleanup = Cleanup
 env.CherryLoader_SelectTab = SelectTab -- lets you switch tabs from the executor
@@ -8361,4 +8387,6 @@ task.spawn(function()
     ShowWindow()
 end)
 
+Cx.loaded = true
+env.TokiMeki_Busy = os.clock() + 3 -- a few late clicks don't start it over
 print("TokiMeki Loader v" .. Cx.version .. " loaded")
