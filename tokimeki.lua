@@ -747,23 +747,25 @@ local TabRow = New("Frame", {
     BackgroundTransparency = 1,
     Parent = Main,
 }, {
-    New("UIListLayout", {
-        FillDirection = Enum.FillDirection.Vertical,
-        Padding = UDim.new(0, 5),
+    New("UIGridLayout", {
+        CellSize = UDim2.fromOffset(SIDE - 6, 30),
+        CellPadding = UDim2.fromOffset(8, 5),
+        FillDirectionMaxCells = 1,
         SortOrder = Enum.SortOrder.LayoutOrder,
         HorizontalAlignment = Enum.HorizontalAlignment.Center,
     }),
 })
 
 -- the pages sit on a raised white card (left edge at 12 + SIDE + 12)
-New("Frame", { -- card shadow 2: baby blue
+Cx.cards = {} -- the card, its two shadows and the page area: Cx.SetLayout moves them together
+Cx.cards[1] = New("Frame", { -- card shadow 2: baby blue
     BackgroundColor3 = C.Baby,
     BorderSizePixel = 0,
     Size = UDim2.new(1, -(SIDE + 36), 1, -(HEADER + 22)),
     Position = UDim2.fromOffset(SIDE + 30, HEADER + 16),
     Parent = Main,
 }, { Round(RADIUS) })
-New("Frame", { -- card shadow 1: ink
+Cx.cards[2] = New("Frame", { -- card shadow 1: ink
     BackgroundColor3 = C.Depth,
     BorderSizePixel = 0,
     Size = UDim2.new(1, -(SIDE + 36), 1, -(HEADER + 22)),
@@ -782,6 +784,7 @@ local Card = New("Frame", {
     Round(RADIUS),
     New("UIStroke", { Color = C.Depth, Thickness = 2 }),
 })
+Cx.cards[3] = Card
 -- persona backdrop: two pink diagonal stripes and halftone dots in the corner
 if A.slant ~= "" then
     New("ImageLabel", {
@@ -818,6 +821,7 @@ local Body = New("Frame", {
     ClipsDescendants = true,
     Parent = Main,
 })
+Cx.cards[4] = Body
 
 -- drifting sakura petals behind everything in the window
 if A.petal ~= "" then
@@ -942,15 +946,53 @@ function Cx.Screen()
     return vp
 end
 
--- how big the window is: grows with big monitors, leaves some game visible on a phone,
--- never bigger than the screen. pick: the player's own choice (MISC > window size)
+-- how big the window is and which shape: grows with big monitors, leaves some game visible on
+-- a phone, never bigger than the screen. pick: the player's own choice (MISC > window size).
+-- wide = the normal one; short = a phone held sideways, less tall so everything in it is bigger;
+-- tall = a phone held upright, the tabs go above the page. The pages are equally wide in all three.
 function Cx.FitFor(screen, pick)
-    local short = math.min(screen.X, screen.Y)
-    local phone = short < 500
+    local small = math.min(screen.X, screen.Y)
+    local phone = small < 500
     local gap = phone and 8 or 24
-    local fitX, fitY = (screen.X - gap) / (W + 10), (screen.Y - gap) / (H + 10)
-    local normal = math.min(fitX, fitY * (phone and 0.9 or 1), 1.15 * math.max(1, short / 1080))
-    return math.max(math.min(normal * pick, fitX, fitY), 0.3)
+    local roomX, roomY = screen.X - gap, (screen.Y - gap) * (phone and 0.9 or 1)
+    local most = 1.15 * math.max(1, small / 1080)
+    local shape, w, h = "wide", 660, 420
+    local fit = math.min(roomX / (w + 10), roomY / (h + 10))
+    if fit < 1 and screen.Y > screen.X then
+        shape, w, h = "tall", 510, 525
+    elseif fit < 1 and screen.X > screen.Y * 1.6 then
+        shape, h = "short", 370
+    end
+    fit = math.min(roomX / (w + 10), roomY / (h + 10), most) * pick
+    local s = math.max(math.min(fit, roomX / (w + 10), (screen.Y - gap) / (h + 10)), 0.3)
+    if shape == "tall" then h = math.clamp(math.floor(screen.Y * 0.75 / s), 525, 780) end
+    return s, shape, w, h
+end
+
+function Cx.SetLayout(shape, w, h)
+    if Cx.shape == shape and W == w and H == h then return end
+    Cx.shape, W, H = shape, w, h
+    local tall = shape == "tall"
+    local size = UDim2.fromOffset(W, H)
+    Holder.Size, Main.Size, Shadow.Size = size, size, size
+    -- tabs: a column on the left, or three rows of three above the page
+    local grid = TabRow:FindFirstChildOfClass("UIGridLayout")
+    grid.FillDirectionMaxCells = tall and 3 or 1
+    grid.CellSize = tall and UDim2.fromOffset(156, 30) or UDim2.fromOffset(SIDE - 6, shape == "short" and 26 or 30)
+    grid.CellPadding = UDim2.fromOffset(8, shape == "short" and 4 or 5)
+    TabRow.Size = tall and UDim2.new(1, -24, 0, 100) or UDim2.new(0, SIDE, 1, -(HEADER + 24))
+    TabRow.Position = UDim2.fromOffset(12, HEADER + (tall and 12 or 16))
+    -- the page area starts beside the tabs, or below them
+    local left, top = tall and -12 or SIDE, tall and HEADER + 110 or HEADER
+    for i, spot in ipairs({ { 30, 16, 36, 22 }, { 27, 13, 36, 22 }, { 24, 10, 36, 22 }, { 30, 16, 48, 32 } }) do
+        Cx.cards[i].Position = UDim2.fromOffset(left + spot[1], top + spot[2])
+        Cx.cards[i].Size = UDim2.new(1, -(left + spot[3]), 1, -(top + spot[4]))
+    end
+    -- the narrow header has less room for notices: two short lines beside LOADER
+    Notice.TextWrapped = tall
+    Notice.TextSize = tall and 13 or 14
+    Notice.Size = tall and UDim2.new(1, -384, 0, 32) or UDim2.new(1, -390, 0, 18)
+    Notice.Position = tall and UDim2.fromOffset(254, 32) or UDim2.new(0, 255, 0.5, -11)
 end
 
 -- works from Holder.Position only (centre = scale * screen + offset), no AbsolutePosition
@@ -969,7 +1011,9 @@ end
 local function Refit()
     local vp = Cx.Screen()
     if vp.X < 50 or vp.Y < 50 then return end -- the game window is minimized
-    FitScale.Scale = Cx.FitFor(vp, Cx.windowPick or 1)
+    local s, shape, w, h = Cx.FitFor(vp, Cx.windowPick or 1)
+    Cx.SetLayout(shape, w, h)
+    FitScale.Scale = s
     -- the round icon grows with the screen too, and stays on it
     local px = math.floor(64 * math.clamp(math.min(vp.X, vp.Y) / 1080, 0.85, 3))
     Reopen.Size = UDim2.fromOffset(px, px)
@@ -1654,13 +1698,15 @@ function Cx.Body(char)
         Bind(char.ChildAdded, function() e.at = 0 end)
     end
     e.at = now + 0.5 + math.random() * 0.2 -- spread out, so not every body lands on one frame
-    e.parts, e.others, e.decals = {}, {}, {}
+    e.parts, e.others, e.decals, e.legs = {}, {}, {}, {}
     for _, d in ipairs(char:GetDescendants()) do
         if d:IsA("BasePart") then
             table.insert(e.parts, d)
+            if d.Parent == char and (d.Name:find("Leg", 1, true) or d.Name:find("Foot", 1, true)) then table.insert(e.legs, d) end
         elseif d:IsA("Decal") then
             table.insert(e.decals, d)
-        elseif MoverClasses[d.ClassName] or d:IsA("Motor6D") or d:IsA("BallSocketConstraint") then
+        elseif MoverClasses[d.ClassName] or d:IsA("Motor6D") or d:IsA("BallSocketConstraint")
+            or d:IsA("AnimationConstraint") then
             table.insert(e.others, d)
         end
     end
@@ -1684,9 +1730,16 @@ end
 
 -- remember your body's joints so a bomb or hit that breaks them can be undone
 local JointSnap = {}
+Cx.jointWas = setmetatable({}, { __mode = "k" }) -- how the newer joints were set while you were fine
 local function SnapshotJoints(char)
     table.clear(JointSnap)
     for _, m in ipairs(char:GetDescendants()) do
+        if m:IsA("AnimationConstraint") then
+            Cx.jointWas[m] = { m.Enabled, m.IsKinematic }
+            table.insert(JointSnap, { name = m.Name, parent = m.Parent.Name, copy = m:Clone() })
+        elseif m:IsA("BallSocketConstraint") then
+            Cx.jointWas[m] = { m.Enabled }
+        end
         if m:IsA("Motor6D") and m.Part0 and m.Part1 then
             table.insert(JointSnap, {
                 name = m.Name, parent = m.Parent.Name,
@@ -1700,7 +1753,16 @@ local function RepairJoints(char)
     local fixed = 0
     for _, j in ipairs(JointSnap) do
         local parent = char:FindFirstChild(j.parent)
-        local p0, p1 = char:FindFirstChild(j.p0), char:FindFirstChild(j.p1)
+        if j.copy and parent and not parent:FindFirstChild(j.name) then
+            local a0, a1 = j.copy.Attachment0, j.copy.Attachment1
+            if a0 and a1 and a0:IsDescendantOf(char) and a1:IsDescendantOf(char) then
+                local m = j.copy:Clone()
+                Cx.jointWas[m] = { m.Enabled, m.IsKinematic }
+                m.Parent = parent
+                fixed += 1
+            end
+        end
+        local p0, p1 = j.p0 and char:FindFirstChild(j.p0), j.p1 and char:FindFirstChild(j.p1)
         if parent and p0 and p1 then
             local m = parent:FindFirstChild(j.name)
             if not m then
@@ -2419,6 +2481,99 @@ function Cx.IsOwnMoveAnim(track, char)
     end
     return false
 end
+-- Walking with a frozen body. A bomb or a hit makes many games stop your animations and wait for
+-- you to fall over. The shield doesn't let you fall, and Roblox's Animate script only starts the
+-- walk again when your state changes, so your body stayed stuck in one pose while you walked.
+Cx.hitPoses = {} -- [animation id] = true: froze you once, always stopped from then on
+function Cx.Revive(char, hum, try)
+    local script = char:FindFirstChild("Animate")
+    if script and not script:IsA("LocalScript") then script = nil end
+    local animator = hum:FindFirstChildOfClass("Animator")
+    local note = { at = os.date("%m-%d %H:%M:%S"), game = game.PlaceId, try = try, shield = S.Shield,
+        script = script and (script.Disabled and "off" or "on") or "none", animator = animator ~= nil, tracks = {} }
+    RepairJoints(char)
+    for _, t in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
+        local id = t.Animation and t.Animation.AnimationId or t.Name
+        table.insert(note.tracks, string.format("%s %s speed %.1f %s", t.Name, id, t.Speed, t.Priority.Name))
+        local fromScript = script and t.Animation and t.Animation:IsDescendantOf(script)
+        if t ~= Cx.emoteTrack and not fromScript then
+            if t.Priority.Value >= Enum.AnimationPriority.Action.Value and not Cx.IsOwnMoveAnim(t, char) then
+                Cx.hitPoses[id] = true
+                if Cx.ownAnims then Cx.ownAnims[id] = nil end
+                t:Stop(0.1)
+            elseif t.Speed == 0 then
+                t:AdjustSpeed(1)
+            elseif try >= 3 then
+                t:Stop(0.1)
+            end
+        end
+    end
+    if try >= 2 and animator then -- the same Animator, plugged in again: it looks up your joints anew
+        animator.Parent = nil
+        animator.Parent = hum
+    end
+    -- the walking script starts over, but only if this game was using it
+    if script and (Cx.poseScript or not script.Disabled) then
+        script.Disabled = true
+        for _, t in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
+            if t.Animation and t.Animation:IsDescendantOf(script) then t:Stop(0.1) end
+        end
+        script.Disabled = false
+    end
+    -- it only learns that you're walking from a change of state, so give it one
+    task.delay(0.15, function()
+        if Alive and char.Parent and hum.Health > 0 and not hum.Sit and not Cx.flying and not resetting then
+            hum:ChangeState(try >= 3 and Enum.HumanoidStateType.GettingUp or Enum.HumanoidStateType.Landed)
+        end
+    end)
+    Cx.freezes = Cx.freezes or {}
+    table.insert(Cx.freezes, note) -- freeze.json: what was wrong, the last 12 times
+    if #Cx.freezes > 12 then table.remove(Cx.freezes, 1) end
+    WriteJSON("freeze.json", Cx.freezes)
+end
+-- ten times a second: are your legs moving while you walk?
+function Cx.WatchPose(char, root, hum)
+    local now = os.clock()
+    if now < (Cx.poseNext or 0) then return end
+    Cx.poseNext = now + 0.1
+    if Cx.poseChar ~= char then
+        Cx.poseChar = char
+        Cx.poseLast = {}
+        Cx.poseSeen = false -- have your legs ever moved in this body?
+        Cx.poseStill = 0
+        Cx.poseTry = 0
+    end
+    local legs = Cx.Body(char).legs
+    local moved = false
+    for _, leg in ipairs(legs) do
+        local at = root.CFrame:PointToObjectSpace(leg.Position)
+        local last = Cx.poseLast[leg]
+        if last and (at - last).Magnitude > 0.02 then moved = true end
+        Cx.poseLast[leg] = at
+    end
+    local v = root.AssemblyLinearVelocity
+    if #legs == 0 or resetting or hum.Health <= 0 or hum.MoveDirection.Magnitude < 0.1
+        or Vector3.new(v.X, 0, v.Z).Magnitude < 2 or hum:GetState() ~= Enum.HumanoidStateType.Running
+        or (Cx.emoteTrack and Cx.emoteTrack.IsPlaying) then
+        Cx.poseStill = 0
+        return
+    end
+    if moved then
+        local script = char:FindFirstChild("Animate")
+        Cx.poseScript = script ~= nil and script:IsA("LocalScript") and not script.Disabled
+        Cx.poseSeen = true
+        Cx.poseStill = 0
+        Cx.poseTry = 0
+        return
+    end
+    Cx.poseStill += 0.1
+    -- never seen moving = maybe this game's bodies just don't: wait longer, and give up sooner
+    if Cx.poseStill < (Cx.poseSeen and 0.35 or 1.5) or Cx.poseTry >= (Cx.poseSeen and 6 or 2) then return end
+    Cx.poseStill = -0.3 -- time for the fix to show
+    Cx.poseTry += 1
+    Cx.Revive(char, hum, Cx.poseTry)
+end
+
 -- while the shield is up: full health, other people's animations on you stopped,
 -- and if you drop below the map you're put back where you last stood
 Bind(RunService.Heartbeat, Cx.Timed(function()
@@ -2491,7 +2646,7 @@ Bind(RunService.Heartbeat, Cx.Timed(function()
                 if t ~= Cx.emoteTrack and not Cx.ownAnims[id]
                     and t.Priority.Value >= Enum.AnimationPriority.Action.Value
                     and not Cx.IsOwnMoveAnim(t, char) then
-                    if moving then
+                    if moving and not Cx.hitPoses[id] then
                         Cx.ownAnims[id] = true
                     else
                         pcall(function() t:Stop(0.1) end)
@@ -2730,7 +2885,7 @@ local function SetupCharacter(char)
         end
     end))
     table.insert(CharConnections, char.DescendantRemoving:Connect(function(obj)
-        if S.Shield and not resetting and obj:IsA("Motor6D") then
+        if S.Shield and not resetting and (obj:IsA("Motor6D") or obj:IsA("AnimationConstraint")) then
             task.defer(function()
                 if char.Parent then RepairJoints(char) end
             end)
@@ -3101,6 +3256,7 @@ ButtonRow(PlayerPage, "unstick", "frees you when you're stuck", "FREE ME", funct
         if p:IsA("BasePart") and p.Anchored and p ~= fc.anchored then p.Anchored = false end
     end
     hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+    Cx.Revive(char, hum, 2) -- a frozen body too
     RestoreSizes()
     -- only move if nothing else would be dragged along
     if JoinedToWorld(root, char) then
@@ -6562,6 +6718,8 @@ EmoteScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
     end)
 end)
 
+EmoteScroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() task.defer(UpdateVisible) end)
+
 local searchToken = 0
 EmoteSearch:GetPropertyChangedSignal("Text"):Connect(function()
     searchToken += 1
@@ -7043,6 +7201,7 @@ function Cx.BuildAnims()
         chips[name] = c
     end
     scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(Fill)
+    scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(Fill)
     OnTabOpen["animation"] = function()
         if #tiles == 0 then
             AddTile(1, nil)
@@ -7392,8 +7551,14 @@ Bind(RunService.Stepped, Cx.Timed(function()
                     if d.Parent and not d:GetAttribute("CherryOwn") then d:Destroy() end
                 elseif d:IsA("Motor6D") then
                     if not d.Enabled then d.Enabled = true end
-                elseif d.Enabled then
-                    d.Enabled = false
+                else -- newer joints go back to how they were; a ragdoll's own extra ones go off
+                    local was = Cx.jointWas[d]
+                    if d:IsA("AnimationConstraint") then
+                        if was and d.Enabled ~= was[1] then d.Enabled = was[1] end
+                        if was and d.IsKinematic ~= was[2] then d.IsKinematic = was[2] end
+                    elseif #JointSnap > 0 and d.Enabled ~= (was ~= nil and was[1]) then -- once your joints are remembered
+                        d.Enabled = was ~= nil and was[1]
+                    end
                 end
             end
         end
@@ -7505,6 +7670,7 @@ Bind(RunService.Heartbeat, Cx.Timed(function(dt)
         lastSafeCFrame = root.CFrame
     end
 
+    Cx.WatchPose(char, root, hum)
     if S.Shield then
         if hum.PlatformStand then hum.PlatformStand = false end
         if BadStates[hum:GetState()] then
