@@ -85,6 +85,7 @@ Only you see the shaders.
 | **Loader color** | Pink, red, orange, green, teal, blue, purple or mono. The logo changes too |
 | **Sky floor** | Places a floor under your feet, anywhere |
 | **FPS saver** | Fewer effects for a smoother game |
+| **Clear weather** | Hides rain and snow on your screen only |
 | **Server hop and rejoin** | Pick another server from a list, or rejoin the one you're in |
 
 ### About
@@ -98,10 +99,10 @@ The loader's version and who made it.
 | `Right Shift` | Open or close the window |
 | `−` button | Shrink the window to a draggable icon. Everything keeps running |
 | `X` button | Close the script completely, protection included |
-| `Left Shift` | Walk instead of run while **Character → Walk** is on: tap to switch, or hold |
+| `Left Ctrl` | Walk instead of run while **Character → Walk** is on: tap to switch, or hold |
 | `Q` `E` `R` `F` `Y` | Emote speed: reverse, slow-mo, normal, fast, hyper |
 
-Emote keys can be changed in **Emotes → Edit**, the walk key in **Character → Walk key**. Shift Lock also uses `Left Shift`, so change the walk key if you use both.
+Emote keys can be changed in **Emotes → Edit**, the walk key in **Character → Walk key**. If you choose `Left Shift` for it, a tap is Shift Lock and holding it walks.
 
 ## Requirements
 

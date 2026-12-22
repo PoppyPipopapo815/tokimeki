@@ -49,6 +49,7 @@ local S = {
     Freecam = false,
     HitLog = false,
     FpsSaver = false,
+    NoWeather = false,   -- rain and snow hidden, on your screen only
     Fly = false,
     VoidSafe = false,    -- don't die when you fall off the map
     Shaders = false,
@@ -1371,7 +1372,7 @@ end
 -- Every switch and number you set is kept in settings.json and put back the next time you run this.
 -- Not kept on purpose: fly, free cam and the hit log. (Anti-afk, extra protection, shaders, colors
 -- and animations have files of their own.)
-Cx.KEEP = { "Shield", "AntiFling", "TpTool", "FpsSaver", "SlowWalk" }
+Cx.KEEP = { "Shield", "AntiFling", "TpTool", "FpsSaver", "NoWeather", "SlowWalk" }
 Cx.onToggle = {}
 Cx.numberRows = {}
 Cx.numbers = {}
@@ -1621,18 +1622,23 @@ end
 
 -- furniture and doors are never touched, so sitting and walking into rooms keep working
 local SafeWords = { "door", "gate", "seat", "chair", "couch", "sofa", "bench", "stool", "bed", "table" }
+-- is there a seat right inside this? A folder can hold thousands of raindrops, so what's found in a
+-- group is remembered for a second instead of searched again for every drop in it
+Cx.seatIn = setmetatable({}, { __mode = "k" })
+function Cx.HasSeat(node, group)
+    local e = group and Cx.seatIn[node]
+    if e and os.clock() < e.at then return e.yes end
+    local yes = node:FindFirstChildWhichIsA("Seat") ~= nil or node:FindFirstChildWhichIsA("VehicleSeat") ~= nil
+    if group then Cx.seatIn[node] = { at = os.clock() + 1, yes = yes } end
+    return yes
+end
 local function IsFurniture(part)
     if part:IsA("Seat") or part:IsA("VehicleSeat") then return true end
     local node = part
     for _ = 1, 4 do
         if not node or node == workspace then break end
-        local n = string.lower(node.Name)
-        for _, w in ipairs(SafeWords) do
-            if n:find(w, 1, true) then return true end
-        end
-        if node:FindFirstChildWhichIsA("Seat") or node:FindFirstChildWhichIsA("VehicleSeat") then
-            return true
-        end
+        if Cx.NameHas(Cx.safeMemo, SafeWords, node.Name) then return true end
+        if Cx.HasSeat(node, node ~= part) then return true end
         node = node.Parent
     end
     return false
@@ -2399,8 +2405,11 @@ end)
 ------------------------------------------------------------
 do
     -- Roblox's own controls give WASD and the mobile thumbstick in one vector
+    -- (only loaded where there's a thumbstick: in some executors it starts a second copy of Roblox's
+    -- controls and camera, and two of them fight over Shift Lock)
     local Controls
     task.spawn(function()
+        if UIS.KeyboardEnabled and not UIS.TouchEnabled then return end
         pcall(function()
             local module = Player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule", 10)
             Controls = require(module):GetControls()
@@ -3735,7 +3744,7 @@ Section(Pages.character, "movement")
 -- walk: on a phone a small push on the stick walks; a keyboard always runs, so the walk animation
 -- never shows. This makes the push small. Your WalkSpeed itself isn't touched.
 do
-    local key = "LeftShift"
+    local key = "LeftControl" -- not Shift: that's Roblox's Shift Lock key
     local saved = ReadJSON("walk.json", nil)
     if type(saved) == "table" then
         if saved.key == false then
@@ -3745,7 +3754,7 @@ do
         end
     end
     local function KeyText()
-        return key == nil and "NONE" or key == "LeftShift" and "SHIFT" or string.upper(Cx.KeyLabel(key))
+        return key == nil and "NONE" or key == "LeftControl" and "CTRL" or key == "LeftShift" and "SHIFT" or string.upper(Cx.KeyLabel(key))
     end
 
     -- the switch only decides whether the key works; the key starts and stops the walking
@@ -3757,16 +3766,24 @@ do
         -- after Roblox's own controls, so it has the last word
         RunService:BindToRenderStep("TokiMekiSlow", Enum.RenderPriority.Input.Value + 2, function()
             if Cx.flying or S.Freecam then return end
-            local _, _, hum = GetParts()
+            local _, root, hum = GetParts()
             if not hum or hum.SeatPart then return end -- driving stays normal
             -- Roblox's Animate script shows only the walk up to 6.4 studs a second (less for a short body)
             local r15 = hum.RigType == Enum.HumanoidRigType.R15
             local slow = 6.2 * (r15 and math.clamp(hum.HipHeight / 2, 0.6, 1) or 1)
             if hum.WalkSpeed <= slow then return end
             local mv = Cx.MoveInput()
-            if mv.Magnitude < 0.01 then return end
+            local cam = workspace.CurrentCamera
+            if mv.Magnitude < 0.01 or not cam then return end
             if mv.Magnitude > 1 then mv = mv.Unit end
-            Player:Move(mv * (slow / hum.WalkSpeed), true)
+            -- the direction is worked out from where the camera faces, never from how far it looks up or
+            -- down: close behind you in Shift Lock that made the step too small to move
+            local look = cam.CFrame.LookVector
+            local ahead = Vector3.new(look.X, 0, look.Z)
+            if ahead.Magnitude < 0.05 then ahead = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z) end
+            if ahead.Magnitude < 0.05 then return end
+            ahead = ahead.Unit
+            Player:Move((ahead * -mv.Z + ahead:Cross(Vector3.yAxis) * mv.X) * (slow / hum.WalkSpeed), false)
         end)
     end
     function Cx.ShowWalk(on)
@@ -3776,21 +3793,67 @@ do
     end
     ToggleRow(Pages.character, "walk", "on = the walk key works", "SlowWalk", Cx.ShowWalk)
 
+    -- If you choose Shift: SHIFT LOCK uses that key too. Then a tap belongs to Shift Lock, and only holding it walks:
+    -- otherwise every switch of Shift Lock left you walking slowly, as if you were stuck.
+    local flipAt, lockSeen, told, hits = -99, false, false, 0
+    local locked = UIS.MouseBehavior == Enum.MouseBehavior.LockCenter
+    Bind(UIS:GetPropertyChangedSignal("MouseBehavior"), function()
+        local now = UIS.MouseBehavior == Enum.MouseBehavior.LockCenter
+        if now ~= locked and not Holder.Visible then flipAt = os.clock() end -- (with the window open we free the mouse ourselves)
+        locked = now
+    end)
+    local function SharesLock(processed)
+        if lockSeen then return true end -- some games put their own shift lock on Ctrl
+        if key ~= "LeftShift" and key ~= "RightShift" then return false end
+        if processed then return true end
+        local on = false
+        pcall(function()
+            on = Player.DevEnableMouseLock
+                and UserSettings():GetService("UserGameSettings").ControlMode == Enum.ControlMode.MouseLockSwitch
+        end)
+        return on
+    end
     -- tap the key = keep walking until the next tap, hold the key = only while you hold it
-    Bind(UIS.InputBegan, function(input) -- "processed" is ignored: Shift Lock takes the Shift key for itself
+    Bind(UIS.InputBegan, function(input, processed)
         if not S.SlowWalk or not key or input.KeyCode.Name ~= key or Cx.capturing or UIS:GetFocusedTextBox() then return end
         if Cx.flying or S.Freecam then return end -- Shift goes down / faster there
-        downAt = os.clock()
+        local my = os.clock()
+        downAt = my
+        if SharesLock(processed) then
+            if walking then Walk(false) end
+            if not told then
+                told = true
+                Notify("shift lock is on this key · hold it to walk")
+            end
+            task.delay(0.3, function()
+                if downAt == my and S.SlowWalk then Walk(true) end
+            end)
+            return
+        end
         Walk(not walking)
         Notify(walking and "walking" or "running")
+        task.delay(0.15, function() -- a game's own shift lock: the mouse got locked or freed by this same key
+            if math.abs(flipAt - my) >= 0.15 then hits = 0 return end
+            hits += 1 -- Ctrl: twice in a row, or pressing Shift and Ctrl together once would count
+            if hits >= 2 or key == "LeftShift" or key == "RightShift" then
+                lockSeen = true
+                if walking and downAt ~= my then Walk(false) end
+            end
+        end)
     end)
     Bind(UIS.InputEnded, function(input)
         if not downAt or input.KeyCode.Name ~= key then return end
         local held = os.clock() - downAt
         downAt = nil
-        if held > 0.35 and walking then -- it was held, not tapped
+        if walking and (held > 0.35 or SharesLock(false)) then -- it was held, not tapped
             Walk(false)
             Notify("running")
+        end
+    end)
+    Bind(UIS.WindowFocusReleased, function() -- switched to another window with the key down: its release never comes
+        if downAt then
+            downAt = nil
+            Walk(false)
         end
     end)
 
@@ -3814,6 +3877,7 @@ do
                     if b.key == key then Notify("also an emote speed key") end
                 end
             end
+            lockSeen, told, hits = false, false, 0 -- another key: find out again
             WriteJSON("walk.json", { key = key or false })
             keyBtn.Text = KeyText()
             task.defer(function() Cx.capturing = false end)
@@ -5571,6 +5635,7 @@ Cx.Part(function()
                 if i % 400 == 0 then task.wait() end -- don't freeze the game on big maps
             end
             fpsConn = workspace.DescendantAdded:Connect(function(o)
+                if o:IsA("BasePart") and not o.Anchored and o.Size.Magnitude < 8 then return end -- rain, debris
                 pcall(Lighten, o)
             end)
             Notify("fps saver on")
@@ -5585,6 +5650,10 @@ Cx.Part(function()
     end
     ToggleRow(Pages.misc, "fps saver", "fewer effects, more fps", "FpsSaver", function(on)
         task.spawn(SetFpsSaver, on)
+    end)
+    ToggleRow(Pages.misc, "clear weather", "hides rain & snow, only for you", "NoWeather", function(on)
+        Cx.SetClearWeather(on)
+        Notify(on and "clear weather on" or "clear weather off")
     end)
 
     -- server hop: HOP opens a pop-up list of this game's servers to join
@@ -7721,13 +7790,34 @@ local function Clamp(root, hum)
             Cx.ownUntil = math.max(Cx.ownUntil, os.clock() + 0.3) -- until you've slowed down by yourself
             return false
         end
+        local now, go = os.clock(), hum.MoveDirection
+        if now < (Cx.letGo or 0) and not Cx.FlingerNear(root) then return false end
+        -- a dash: fast, but exactly where you're heading, and no flinger around
+        if go.Magnitude > 0.1 and horizontal > maxSide and horizontal < 250 and v.Y <= maxUp and tumble <= 40
+            and (v.X * go.X + v.Z * go.Z) / (horizontal * go.Magnitude) > 0.8 and not Cx.FlingerNear(root) then
+            return false
+        end
+        -- stopping you for more than half a second in a row while you try to walk means the game itself is
+        -- moving you. Holding on would only keep you stuck, so let go for a moment
+        if now - (Cx.clampLast or -99) > 0.15 then Cx.clampFrom = now end
+        Cx.clampLast = now
+        if now - Cx.clampFrom > 0.5 and go.Magnitude > 0.1 and not Cx.FlingerNear(root) then
+            Cx.letGo, Cx.clampFrom = now + 1.5, now
+            Cx.Why("let go: not a fling", root, hum)
+            return false
+        end
         Cx.Why("stopped a fling", root, hum)
         root.AssemblyLinearVelocity = Vector3.new(0, math.min(v.Y, 0), 0)
         root.AssemblyAngularVelocity = Vector3.zero
         -- back to where you were one frame ago, never to an old spot. If you're further away than
         -- that speed explains, the game (or you) teleported: stay there.
         local prev = Cx.prevRoot == root and Cx.prevCF
-        if prev and (root.Position - prev.Position).Magnitude < v.Magnitude * 0.12 + 6 then root.CFrame = prev end
+        if prev and (root.Position - prev.Position).Magnitude < v.Magnitude * 0.12 + 6 then
+            -- only the place goes back. You keep facing where you face now: turning you back as well
+            -- fought with Shift Lock, which turns you along with the camera
+            local at = root.CFrame
+            root.CFrame = (tumble <= 40 and at.UpVector.Y > 0.9) and (at - at.Position + prev.Position) or prev
+        end
         return true
     end
     return false
@@ -7736,18 +7826,202 @@ end
 Cx.overlap = OverlapParams.new() -- kept in Cx: the main chunk is at its 200-local limit
 Cx.overlap.FilterType = Enum.RaycastFilterType.Exclude
 
--- new threats appearing (thrown fish, placed bombs, laser beams)
-Bind(workspace.DescendantAdded, function(obj)
-    if S.Shield then
-        if obj:IsA("Explosion") then
-            obj.BlastPressure = 0
-            obj.DestroyJointRadiusPercent = 0
-        elseif obj:IsA("BasePart") then
-            task.defer(function()
-                if not obj.Parent then return end
-                if IsThreat(obj) then Ghost(obj) elseif Cx.IsDamagePart(obj) then Cx.NoTouch(obj) end
+-- NEW THINGS IN THE MAP: threats for the shield (thrown fish, placed bombs, laser beams) and weather
+-- for CLEAR WEATHER. Rain can add hundreds of parts a second: the first few of a frame are looked at
+-- right away, the rest wait in line and get at most 1 ms per frame.
+Cx.WeatherWords = { "rain", "rains", "raining", "raindrop", "raindrops", "rainfall", "rainstorm", "drizzle", "downpour",
+    "snow", "snowing", "snowfall", "snowflake", "snowflakes", "snowstorm", "blizzard", "hail", "sleet",
+    "weather", "thunderstorm", "precipitation", "droplet", "droplets" } -- whole words only: "train" isn't rain
+Cx.weatherMemo = { seen = {}, count = 0 }
+Cx.Part(function()
+    local EFFECT = { ParticleEmitter = true, Beam = true, Trail = true, Sound = true }
+    local queue, head, tail, burst = {}, 1, 0, 0
+    local hidden = setmetatable({}, { __mode = "k" }) -- [part] = how it was
+    local off = {} -- [effect] = { property, value }: switched off, and kept off when the game turns it on again
+    local flood, second, total = {}, os.clock(), 0 -- how many of each name were added this second
+    local often = {} -- [name] = until when: added so often that it may be rain without a telling name
+    local best, cleared = 0, 0
+
+    local function Named(o) -- it, or the folder it's in, is called rain, snow, weather...
+        local node = o
+        for _ = 1, 3 do
+            if not node or node == workspace or node:IsA("Camera") or node:IsA("Terrain") then return false end
+            if Cx.NameHas(Cx.weatherMemo, Cx.WeatherWords, node.Name, true) then return true end
+            node = node.Parent
+        end
+        return false
+    end
+    local function Someones(o) -- a body, or an item anyone holds
+        local char = Player.Character
+        return (char and o:IsDescendantOf(char)) or o:FindFirstAncestorOfClass("Tool") ~= nil or Cx.OwnerOf(o) ~= nil
+    end
+    -- a wide invisible sheet near your camera that pours particles down
+    local function Pours(o)
+        local sheet = o.Parent
+        if not (sheet and sheet:IsA("BasePart")) or sheet.Name == "CherryFx" then return false end
+        local size, cam = sheet.Size, workspace.CurrentCamera
+        if sheet.Transparency < 1 or size.X < 20 or size.Z < 20 or o.Rate < 30 or not cam then return false end
+        if o.EmissionDirection ~= Enum.NormalId.Bottom and o.Acceleration.Y > -10 then return false end
+        local away = sheet.Position - cam.CFrame.Position
+        return Vector3.new(away.X, 0, away.Z).Magnitude < 60 and away.Y > -5
+    end
+    local function HidePart(p)
+        if hidden[p] then return end
+        hidden[p] = { p.LocalTransparencyModifier, p.CanQuery, p.CanCollide, p.CanTouch }
+        p.LocalTransparencyModifier = 1
+        p.CanCollide = false
+        p.CanTouch = false
+        p.CanQuery = false -- the shield's search around you doesn't even find it anymore
+        cleared += 1
+    end
+    local function SwitchOff(o)
+        if off[o] then return end
+        if o:IsA("Sound") then
+            off[o] = { "Volume", o.Volume }
+            o.Volume = 0
+        else
+            off[o] = { "Enabled", o.Enabled }
+            o.Enabled = false
+            if o:IsA("ParticleEmitter") then o:Clear() end
+        end
+        cleared += 1
+    end
+    -- true = it was weather, and it's hidden now. fresh = added while you play, not part of the map
+    local function Clear(o, fresh)
+        if o:IsA("BasePart") then
+            local size = o.Size -- drops, long streaks and flakes; snowy ground and roofs stay
+            if size.Magnitude > 25 or size.X * size.Y * size.Z > 8 or not (fresh or not o.Anchored) then return false end
+            local name = Named(o)
+            if not name and not ((often[o.Name] or 0) > os.clock() and not o.Anchored
+                and o.AssemblyLinearVelocity.Y < -15) then return false end
+            if IsThreat(o) or Someones(o) then return false end
+            HidePart(o)
+            return true
+        elseif EFFECT[o.ClassName] then
+            if not Named(o) and not (o:IsA("ParticleEmitter") and Pours(o)) then return false end
+            if Someones(o) then return false end
+            SwitchOff(o)
+            return true
+        end
+        return false
+    end
+    local function Check(o)
+        if not o.Parent then return end
+        if S.NoWeather and Clear(o, true) then return end
+        if S.Shield and o:IsA("BasePart") then
+            if IsThreat(o) then Ghost(o) elseif Cx.IsDamagePart(o) then Cx.NoTouch(o) end
+        end
+        if S.NoWeather and (often[o.Name] or 0) > os.clock() then -- not falling yet: look once more
+            task.delay(0.25, function()
+                if S.NoWeather and o.Parent then pcall(Clear, o, true) end
             end)
         end
+    end
+
+    Bind(workspace.DescendantAdded, Cx.Timed(function(o)
+        if not (S.Shield or S.NoWeather) then return end
+        local part = o:IsA("BasePart")
+        if not part then
+            if S.Shield and o:IsA("Explosion") then
+                o.BlastPressure = 0
+                o.DestroyJointRadiusPercent = 0
+            end
+            if not (S.NoWeather and EFFECT[o.ClassName]) then return end
+        end
+        if part then
+            local name = o.Name
+            total += 1
+            local n = (flood[name] or 0) + 1
+            flood[name] = n
+            if n == 40 then often[name] = os.clock() + 20 end
+        end
+        burst += 1
+        if burst <= 20 or (part and S.Shield and NameIsThreat(o)) then
+            task.defer(function() pcall(Check, o) end)
+        else
+            tail += 1
+            queue[tail] = o
+        end
+    end))
+    Bind(game:GetService("SoundService").DescendantAdded, function(o)
+        if S.NoWeather and o:IsA("Sound") then task.defer(function() pcall(Clear, o, true) end) end
+    end)
+
+    -- weather.json: the busiest second so far, so rain that isn't recognized can be looked up later
+    local function Write()
+        local list = {}
+        for name, n in pairs(flood) do table.insert(list, { name = name, n = n }) end
+        table.sort(list, function(x, y) return x.n > y.n end)
+        for i = #list, 9, -1 do list[i] = nil end
+        WriteJSON("weather.json", { at = os.date("%m-%d %H:%M:%S"), game = game.PlaceId, added = total, names = list,
+            waiting = tail - head + 1, clear = S.NoWeather, hidden = cleared })
+    end
+    Bind(RunService.Heartbeat, Cx.Timed(function()
+        burst = 0
+        if head <= tail then
+            local stop = os.clock() + 0.001
+            while head <= tail do
+                local o = queue[head]
+                queue[head] = nil
+                head += 1
+                if o.Parent then pcall(Check, o) end -- many drops are gone again by now
+                if os.clock() > stop then break end
+            end
+            if head > tail then head, tail = 1, 0 end
+        end
+        if os.clock() - second >= 1 then
+            if total > 60 and total > best * 1.3 then
+                best = total
+                pcall(Write)
+            end
+            second, total = os.clock(), 0
+            table.clear(flood)
+        end
+    end))
+
+    local run = 0
+    function Cx.SetClearWeather(on)
+        run += 1
+        local my = run
+        if not on then
+            for p, was in pairs(hidden) do
+                pcall(function()
+                    p.LocalTransparencyModifier, p.CanQuery, p.CanCollide, p.CanTouch = was[1], was[2], was[3], was[4]
+                end)
+            end
+            for o, was in pairs(off) do pcall(function() o[was[1]] = was[2] end) end
+            table.clear(hidden)
+            table.clear(off)
+            return
+        end
+        task.spawn(function()
+            local stop = os.clock() + 0.003
+            for _, place in ipairs({ workspace, game:GetService("SoundService") }) do
+                for _, o in ipairs(place:GetDescendants()) do -- what's there already
+                    if EFFECT[o.ClassName] or o:IsA("BasePart") then pcall(Clear, o, false) end
+                    if os.clock() > stop then -- 3 ms of a frame at most
+                        task.wait()
+                        if my ~= run then return end
+                        stop = os.clock() + 0.003
+                    end
+                end
+            end
+            while Alive and my == run do -- the game turns its rain on again: off it goes
+                task.wait(0.5)
+                if my ~= run then return end
+                for o, was in pairs(off) do
+                    if not o:IsDescendantOf(game) then
+                        off[o] = nil
+                    elseif was[1] == "Volume" then
+                        if o.Volume > 0 then was[2] = o.Volume o.Volume = 0 end
+                    elseif o.Enabled then
+                        was[2] = true
+                        o.Enabled = false
+                        if o:IsA("ParticleEmitter") then o:Clear() end
+                    end
+                end
+            end
+        end)
     end
 end)
 
@@ -7795,8 +8069,9 @@ Bind(RunService.Stepped, Cx.Timed(function()
         if os.clock() >= (Cx.nearFresh or 0) then
             Cx.nearFresh, Cx.nearIs = os.clock() + 1, {}
         end
-        local is = Cx.nearIs
+        local is, stop = Cx.nearIs, os.clock() + 0.0015
         for _, p in ipairs(workspace:GetPartBoundsInRadius(root.Position, 12, Cx.overlap)) do
+            if os.clock() > stop then break end -- heavy rain: the rest is next, 30 ms later
             local what = is[p]
             if what ~= "skip" and not Ghosted[p] and not p.Anchored
                 and (p.AssemblyLinearVelocity.Magnitude > 10 or (what ~= "calm" and IsThreat(p))) then
@@ -7949,6 +8224,7 @@ local function Cleanup()
     table.clear(Connections)
     table.clear(CharConnections)
     for k in pairs(S) do S[k] = false end
+    pcall(Cx.SetClearWeather, false)
     RestoreCollisions()
     RestoreMyTouch()
     RestoreThreats()
