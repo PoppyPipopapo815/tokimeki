@@ -204,11 +204,20 @@ do
     end
     -- the logo and the hearts are pictures, so every color has its own set (emblem_purple.png, ...).
     -- Gives back which picture became which, so an open window can swap them.
+    Cx.themeFiles = { emblem = "emblem", heartHot = "heart_hot", heartPink = "heart_pink" }
+    Cx.themeUrls = {} -- already loaded ones, so changing the color doesn't have to wait
+    function Cx.ThemePicture(file, name)
+        local full = file .. (name == "pink" and "" or "_" .. name) .. ".png"
+        local url = Cx.themeUrls[full]
+        if not url then
+            url = Asset(full)
+            if url ~= "" then Cx.themeUrls[full] = url end
+        end
+        return url
+    end
     function Cx.ThemeArt(name)
         local new, map = {}, {}
-        for key, file in pairs({ emblem = "emblem", heartHot = "heart_hot", heartPink = "heart_pink" }) do
-            new[key] = Asset(file .. (name == "pink" and "" or "_" .. name) .. ".png")
-        end
+        for key, file in pairs(Cx.themeFiles) do new[key] = Cx.ThemePicture(file, name) end
         if Cx.theme ~= name then return map end -- another color was picked while these were loading
         for key, url in pairs(new) do
             if url ~= "" and A[key] ~= "" and url ~= A[key] then
@@ -3620,7 +3629,7 @@ do
         }),
         New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 8) }),
     })
-    local labels = {}
+    local labels, swatches = {}, {}
     local function Mark()
         for name, label in pairs(labels) do
             local up = string.upper(name)
@@ -3647,15 +3656,41 @@ do
             task.spawn(function()
                 local map = Cx.ThemeArt(theme[1])
                 for _, o in ipairs(GUI:GetDescendants()) do
-                    if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and map[o.Image] then o.Image = map[o.Image] end
+                    if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and map[o.Image] and not o:GetAttribute("NoTheme") then
+                        o.Image = map[o.Image]
+                    end
                 end
             end)
             Mark()
             WriteJSON("theme.json", { name = theme[1] })
             Notify(theme[1] .. " saved")
         end)
+        swatches[theme[1]] = b
     end
     Mark()
+    -- get every color's logo and hearts ready in the background, a little after the window opens.
+    -- They sit hidden behind their own swatch, so Roblox keeps them loaded while you choose.
+    task.spawn(function()
+        task.wait(3)
+        for _, theme in ipairs(Cx.THEMES) do
+            local ready = {}
+            for _, file in pairs(Cx.themeFiles) do
+                if not Alive then return end
+                local url = Cx.ThemePicture(file, theme[1])
+                if url ~= "" then
+                    local pic = New("ImageLabel", {
+                        Image = url, BackgroundTransparency = 1, ZIndex = 1, ScaleType = Enum.ScaleType.Fit,
+                        AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(20, 20),
+                        Position = UDim2.fromScale(0.5, 0.5), Parent = swatches[theme[1]],
+                    })
+                    pic:SetAttribute("NoTheme", true)
+                    table.insert(ready, pic)
+                end
+                task.wait()
+            end
+            pcall(function() game:GetService("ContentProvider"):PreloadAsync(ready) end)
+        end
+    end)
 end
 
 -- sky floor: one huge see-through floor, wider than any map, put right under your
