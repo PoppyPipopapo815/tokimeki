@@ -62,7 +62,7 @@ local S = {
 -- Fly, walk speed, checkpoint and the other extra tools keep their state and
 -- functions in this one table: Luau allows only 200 locals in the main chunk.
 local Cx = {
-    version = "1.5", build = 65,
+    version = "1.5", build = 66,
     defaultFallY = workspace.FallenPartsDestroyHeight, -- read before void protection changes it
     flying = false,
     flySpeed = 50,
@@ -5941,7 +5941,7 @@ Cx.Part(function()
             task.wait(3)
         end
     end)
-    ToggleRow(Pages.misc, "clear weather", "no rain, bright light, only for you", "NoWeather", function(on)
+    ToggleRow(Pages.misc, "clear weather", "no rain, no rain sound, bright light, only for you", "NoWeather", function(on)
         Cx.SetClearWeather(on)
         Notify(on and "clear weather on" or "clear weather off")
     end)
@@ -7559,12 +7559,15 @@ function Cx.BuildAnims()
     })
     local scroll = New("ScrollingFrame", {
         BackgroundTransparency = 1, BorderSizePixel = 0,
-        Size = UDim2.new(1, 0, 1, -40), Position = UDim2.fromOffset(0, 40),
+        Size = UDim2.new(1, 0, 1, -80), Position = UDim2.fromOffset(0, 80),
         ScrollBarThickness = 4, ScrollBarImageColor3 = C.Hot,
-        CanvasSize = UDim2.fromOffset(0, math.ceil((#PACKS + 1) / COLS) * (TILE_H + 6) + 12),
         ScrollingDirection = Enum.ScrollingDirection.Y, Parent = Page,
     })
-    local part, chips, tiles = "all", {}, {}
+    local _, search = SearchBox(Page, "SEARCH ANIMATIONS...", { Size = UDim2.new(0.55, -6, 0, 34), Position = UDim2.fromOffset(0, 40) })
+    local count = Label({
+        Text = "", TextColor3 = C.Dim, TextSize = 14, Size = UDim2.new(0.45, -12, 0, 34), Position = UDim2.new(0.55, 8, 0, 40), Parent = Page,
+    }, F.Bold)
+    local part, chips, tiles = "all", {}, {} -- tiles: [name], "" = your avatar's own
 
     local function Chosen(name) -- name = nil: your avatar's own
         for _, state in ipairs(PARTS[part]) do
@@ -7723,7 +7726,7 @@ function Cx.BuildAnims()
     end
     -- While the list moves nothing is downloaded and nothing dances: a picture that wasn't shown before
     -- waits until the list stands still.
-    local V = { scrolled = 0, seen = {}, count = #PACKS + 1 }
+    local V = { scrolled = 0, seen = {}, list = {}, at = {} } -- list = the names that are shown, at = [name] = its place
     V.spacer = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(1, 1), Parent = scroll }) -- marks the top
     local function Picture(t, now)
         if not t.pic or t.shown == t.url then return end
@@ -7767,12 +7770,17 @@ function Cx.BuildAnims()
         if t.pic then Play(t) elseif t.stage then t.stage.start = os.clock() end
     end
 
-    local function AddTile(i, name)
+    local function Place(t, i)
+        if t.i == i then return end
+        t.i = i
+        t.frame.Position = UDim2.new(((i - 1) % COLS + 0.5) / COLS, -3, 0, math.floor((i - 1) / COLS) * (TILE_H + 6) + TILE_H / 2 + 4)
+    end
+    local function AddTile(key)
+        local name = key ~= "" and key or nil
         local t = { name = name }
         t.frame = New("TextButton", {
             Text = "", AutoButtonColor = false, BackgroundColor3 = C.Ink2, AnchorPoint = Vector2.new(0.5, 0.5),
             Size = UDim2.new(1 / COLS, -10, 0, TILE_H - 2),
-            Position = UDim2.new(((i - 1) % COLS + 0.5) / COLS, -3, 0, math.floor((i - 1) / COLS) * (TILE_H + 6) + TILE_H / 2 + 4),
             Parent = scroll,
         }, { Round(12) })
         t.pop = New("UIScale", { Parent = t.frame })
@@ -7830,7 +7838,7 @@ function Cx.BuildAnims()
             Notify(part .. " · " .. (not off and name or "my avatar"))
             Use(true)
         end)
-        tiles[i] = t
+        tiles[key] = t
         return t
     end
 
@@ -7841,17 +7849,19 @@ function Cx.BuildAnims()
         local scale, rowH = math.max(FitScale.Scale, 0.01), TILE_H + 6
         local top = math.max((scroll.AbsolutePosition.Y - V.spacer.AbsolutePosition.Y) / scale, 0)
         local first = math.max(math.floor(top / rowH) - 1, 0) * COLS + 1
-        local last = math.min(V.count, (math.floor((top + scroll.AbsoluteSize.Y / scale) / rowH) + 2) * COLS)
+        local last = math.min(#V.list, (math.floor((top + scroll.AbsoluteSize.Y / scale) / rowH) + 2) * COLS)
         local still, made = os.clock() - V.scrolled >= 0.15, 0
-        for i, t in pairs(tiles) do
-            if (i < first or i > last) and t.frame.Parent then
+        for key, t in pairs(tiles) do
+            local i = V.at[key]
+            if (not i or i < first or i > last) and t.frame.Parent then
                 if V.hover == t then V.hover = nil end
                 Leave(t)
                 t.frame.Parent = nil
             end
         end
         for i = first, last do
-            local t = tiles[i]
+            local key = V.list[i]
+            local t = tiles[key]
             if not t then
                 if made >= 6 then -- the rest on the next frame
                     if not V.more then
@@ -7864,13 +7874,42 @@ function Cx.BuildAnims()
                     break
                 end
                 made += 1
-                t = AddTile(i, i > 1 and PACKS[i - 1][1] or nil)
+                t = AddTile(key)
             end
+            Place(t, i)
             if not t.frame.Parent then t.frame.Parent = scroll end
             Picture(t, still)
         end
         if still then Fill() end
     end
+    local function Filter() -- every word you type has to be in the name, in any order
+        local words = {}
+        for w in string.lower(search.Text):gmatch("%S+") do table.insert(words, w) end
+        table.clear(V.list)
+        table.clear(V.at)
+        local function Add(key, name)
+            for _, w in ipairs(words) do
+                if not name:find(w, 1, true) then return end
+            end
+            table.insert(V.list, key)
+            V.at[key] = #V.list
+        end
+        Add("", "my avatar")
+        for _, p in ipairs(PACKS) do Add(p[1], string.lower(p[1])) end
+        count.Text = #V.list == 0 and "NO MATCH" or #words > 0 and #V.list .. " FOUND" or ""
+        scroll.CanvasSize = UDim2.fromOffset(0, math.ceil(#V.list / COLS) * (TILE_H + 6) + 12)
+        scroll.CanvasPosition = Vector2.zero
+        Refresh()
+    end
+    Filter()
+    local typed = 0
+    search:GetPropertyChangedSignal("Text"):Connect(function()
+        typed += 1
+        local my = typed
+        task.delay(0.15, function()
+            if my == typed then Filter() end
+        end)
+    end)
     -- once per scroll, when the list has stood still for a moment
     local function Settle()
         if V.settling then return end
@@ -8320,6 +8359,42 @@ Cx.Part(function()
     -- from then on it's hidden the moment it appears. The map itself loading in stays, so it isn't touched.
     local kinds = {} -- [what it looks like] = { seen, fell, gone, stayed, weather = true / false, note = for weather.json }
     local kindCount = 0
+    -- WHAT THIS GAME'S RAIN IS MADE OF is remembered (rain.json, per game), so the next shower is gone the
+    -- moment it starts: kinds and drops of parts, and the ids of its sounds
+    local raining = false
+    local known = { kinds = {}, drops = {}, sounds = {} }
+    local rains = ReadJSON("rain.json", nil)
+    if type(rains) ~= "table" then rains = {} end
+    pcall(function()
+        for what, list in pairs(rains[tostring(game.PlaceId)] or {}) do
+            for _, id in ipairs(list) do known[what][id] = true end
+        end
+    end)
+    local saving = false
+    local function Learn(what, id, yes)
+        yes = yes or nil
+        if known[what][id] == yes then return end
+        known[what][id] = yes
+        if saving then return end
+        saving = true
+        task.delay(2, function()
+            saving = false
+            local mine = {}
+            for name, ids in pairs(known) do
+                mine[name] = {}
+                for one in pairs(ids) do
+                    if #mine[name] < 40 then table.insert(mine[name], one) end
+                end
+            end
+            rains[tostring(game.PlaceId)] = mine
+            WriteJSON("rain.json", rains)
+        end)
+    end
+    local function TellsRain(text) -- "RainySky", "Heavy_Rain_Loop", "play rain music"; not "train" or "rainbow"
+        local n = string.lower((text:gsub("(%l)(%u)", "%1 %2"))):gsub("rainbow", "")
+        return n:find("%f[%a]rain") ~= nil or n:find("%f[%a]storm") ~= nil or n:find("%f[%a]thunder") ~= nil
+            or n:find("%f[%a]drizzl") ~= nil or n:find("%f[%a]downpour") ~= nil or n:find("%f[%a]blizzard") ~= nil
+    end
     function Cx.Flooding(name) return (often[name] or 0) > os.clock() end
     local function Kind(o)
         local home = o.Parent
@@ -8328,7 +8403,7 @@ Cx.Part(function()
         local k = kinds[id]
         if not k then
             if kindCount >= 300 then kinds, kindCount = {}, 0 end
-            k = { seen = 0, fell = 0, gone = 0, stayed = 0 }
+            k = { seen = 0, fell = 0, gone = 0, stayed = 0, id = id, weather = known.kinds[id] }
             kinds[id] = k
             kindCount += 1
         end
@@ -8338,6 +8413,7 @@ Cx.Part(function()
         if k.weather == false then return end
         if k.stayed >= 4 and k.stayed > k.gone * 0.25 then
             k.weather, k.again = false, os.clock() + 60 -- these stay: a piece of the map. Looked at again in a minute
+            Learn("kinds", k.id, false)
         elseif k.fell >= 6 and k.fell > k.seen * 0.4 or k.gone >= 12 and k.gone > k.stayed * 6 then
             k.weather = true
         end
@@ -8372,11 +8448,27 @@ Cx.Part(function()
         local away = sheet.Position - cam.CFrame.Position
         return Vector3.new(away.X, 0, away.Z).Magnitude < 60 and away.Y > -5
     end
+    local mutes = {} -- [sound] = its connections
+    local function Unmute(o)
+        local was = off[o]
+        for _, conn in ipairs(mutes[o] or {}) do conn:Disconnect() end
+        mutes[o], off[o] = nil, nil
+        if was then pcall(function() o.Volume = was[2] end) end
+    end
     local function SwitchOff(o)
         if off[o] then return end
         if o:IsA("Sound") then
-            off[o] = { "Volume", o.Volume }
+            local was = { "Volume", o.Volume }
+            off[o] = was
             o.Volume = 0
+            mutes[o] = {
+                o:GetPropertyChangedSignal("Volume"):Connect(function() -- the game fades it in: never heard
+                    if o.Volume > 0 then was[2] = o.Volume o.Volume = 0 end
+                end),
+                o:GetPropertyChangedSignal("SoundId"):Connect(function() -- the same player goes on with something else
+                    if not known.sounds[o.SoundId] and not Named(o) then Unmute(o) end
+                end),
+            }
         else
             off[o] = { "Enabled", o.Enabled }
             o.Enabled = false
@@ -8409,19 +8501,24 @@ Cx.Part(function()
     -- true = it was weather, and it's hidden now. fresh = added while you play, not part of the map
     local function Clear(o, fresh)
         if o:IsA("BasePart") then
-            if not (fresh or not o.Anchored) or TooBig(o, fresh and not o.CanCollide and Cx.Flooding(o.Name)) then return false end
+            if not (fresh or not o.Anchored) or TooBig(o, fresh and not o.CanCollide and (raining or Cx.Flooding(o.Name))) then return false end
             local kind
             if not Named(o) then
-                if not (fresh and Cx.Flooding(o.Name)) then return false end
+                local flooding = Cx.Flooding(o.Name)
+                if not (fresh and (raining or flooding)) then return false end
                 kind = Kind(o)
-                if kind.weather then wet = os.clock() end
-                if not kind.weather and (o.Anchored or o.AssemblyLinearVelocity.Y > -15) then return false end
+                if kind.weather then
+                    wet = os.clock()
+                    if not (kind.home and kind.home.Parent) and kind.home ~= o.Parent then kind.home, kind.tried = o.Parent, nil end
+                elseif not flooding or o.Anchored or o.AssemblyLinearVelocity.Y > -15 then
+                    return false
+                end
             end
             if IsThreat(o) or Someones(o) then return false end
             HidePart(o, kind)
             return true
         elseif EFFECT[o.ClassName] then
-            if not Named(o) and not (o:IsA("ParticleEmitter") and Pours(o)) then return false end
+            if not Named(o) and not (o:IsA("ParticleEmitter") and Pours(o)) and not (o:IsA("Sound") and known.sounds[o.SoundId]) then return false end
             if Someones(o) then return false end
             SwitchOff(o)
             return true
@@ -8514,7 +8611,7 @@ Cx.Part(function()
         end
         wrote = os.clock()
         WriteJSON("weather.json", { at = os.date("%m-%d %H:%M:%S"), game = game.PlaceId, added = total, names = list,
-            waiting = tail - head + 1, clear = S.NoWeather, hidden = cleared, kinds = seen, fps = marks, look = found, light = Cx.lightNote })
+            waiting = tail - head + 1, clear = S.NoWeather, hidden = cleared, kinds = seen, fps = marks, look = found, light = Cx.lightNote, sounds = Cx.soundNote })
     end
     Bind(RunService.Heartbeat, Cx.Timed(function()
         burst = 0
@@ -8557,7 +8654,8 @@ Cx.Part(function()
     -- DROPS THAT ARE USED AGAIN AND AGAIN (Therapy): nothing is added, the same parts jump back up and fall
     -- again. So look at everything small that can't be bumped into, in groups that look the same: when many
     -- of a group race straight down, the whole group is rain.
-    local drops, looking, looked = {}, false, -100
+    local drops, looking, looked, caught = {}, false, -100, false
+    for id in pairs(known.drops) do drops[id] = true end
     local function FindDrops(my, raining)
         looking, looked = true, os.clock()
         local groups, emitters, beams = {}, {}, 0
@@ -8609,6 +8707,7 @@ Cx.Part(function()
         local list = {}
         for id, g in pairs(groups) do
             if drops[id] then
+                caught = true
                 for _, o in ipairs(g) do
                     if my() then return end
                     pcall(Pull, o)
@@ -8657,7 +8756,8 @@ Cx.Part(function()
                     .. ", size " .. tostring(g[1].Size) .. ", in " .. (g[1].Parent and g[1].Parent:GetFullName():sub(-60) or "?"))
             end
             if not g.solid and g.fell >= 5 and g.fell >= #g.sample * 0.4 then
-                drops[g.id] = true
+                drops[g.id], caught = true, true
+                if raining then Learn("drops", g.id, true) end
                 stop = os.clock() + 0.003
                 for _, o in ipairs(g) do
                     if my() then looking = false return end
@@ -8939,20 +9039,137 @@ Cx.Part(function()
         end
     end
 
-    local run, lastWet = 0, -100
+    -- THE START OF A SHOWER is noticed at once: a rainy sky comes into Lighting, the game writes something
+    -- about rain, or known drops and splashes appear.
+    local run, lastWet, rainAt, said = 0, -100, -100, -100
+    local sharp = false -- the start itself was seen, not just "it's raining already"
+    local skies = {} -- [rainy sky] = since when; one that came while you play counts as long as it's there
+    local function RainySky(now)
+        for _, o in ipairs(Lighting:GetChildren()) do
+            if o.Name ~= "CherryFx" and TellsRain(o.Name) then
+                skies[o] = skies[o] or now
+                -- one that was there from the start may just belong to the map: it needs drops too
+                if now - skies[o] < 60 or now - wet < 30 then return true end
+            end
+        end
+        return false
+    end
+
+    -- THE SOUND: muted when it's called rain, when Roblox's own name of the sound says so, or when it's a
+    -- long one that began together with the rain
+    local heard, asked, guessed = {}, 0, {}
+    local soundNote = {}
+    Cx.soundNote = soundNote
+    local function SoundSays(id)
+        if heard[id] == nil then
+            local n = tonumber(id:match("rbxassetid://(%d+)") or id:match("id=(%d+)"))
+            if not n or asked >= 60 then return false end
+            asked += 1
+            heard[id] = false
+            local ok, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(n) end)
+            if ok and type(info) == "table" and type(info.Name) == "string" then
+                heard[id] = TellsRain(info.Name)
+                if #soundNote < 30 then table.insert(soundNote, id .. " = " .. info.Name) end
+            end
+        end
+        return heard[id]
+    end
+    local function Listen()
+        local my, began, sure = run, rainAt, sharp
+        for _, name in ipairs({ "SoundService", "PlayerGui", "Lighting", "ReplicatedStorage", "ReplicatedFirst", "PlayerScripts", "Workspace" }) do
+            local place = Player:FindFirstChild(name) or game:FindFirstChild(name)
+            local ask = {}
+            if place then
+                Cx.Walk(place, function(o)
+                    if my ~= run then return false end
+                    if o.ClassName ~= "Sound" or off[o] or not o.IsPlaying or o:IsDescendantOf(GUI) then return end
+                    if known.sounds[o.SoundId] or TellsRain(o.Name) or Named(o) then
+                        if not Someones(o) then SwitchOff(o) end
+                    elseif (o.Looped or o.TimeLength > 15) and not Someones(o) then
+                        table.insert(ask, o)
+                    end
+                end)
+            end
+            for _, o in ipairs(ask) do
+                local says = SoundSays(o.SoundId)
+                if my ~= run then return end
+                local age = os.clock() - began
+                if says then
+                    Learn("sounds", o.SoundId, true)
+                    SwitchOff(o)
+                elseif sure and age < 10 and o.TimeLength > 15 and o.IsPlaying and o.TimePosition < age + 1
+                    and not o:FindFirstAncestorWhichIsA("BasePart") then
+                    guessed[o] = true
+                    SwitchOff(o)
+                end
+                if #soundNote < 30 then
+                    table.insert(soundNote, math.floor(age) .. " s: " .. o:GetFullName():sub(-60) .. " " .. o.SoundId .. " at " .. math.floor(o.TimePosition)
+                        .. " of " .. math.floor(o.TimeLength) .. " vol " .. math.floor(o.Volume * 100) / 100 .. (off[o] and " MUTED" or ""))
+                end
+            end
+        end
+    end
+
+    local function Look()
+        if looking then return end
+        local my = run
+        task.spawn(function()
+            local ok, err = pcall(FindDrops, function() return my ~= run or not Alive end, raining)
+            looking = false
+            if not ok then warn("[TokiMeki] clear weather: " .. tostring(err)) end
+        end)
+    end
+    local function Begin(now)
+        lastWet = now
+        if raining then return end
+        raining, rainAt, caught = true, now, false
+        table.clear(soundNote)
+        pcall(Light, true, now)
+        if looking then looked = -100 else Look() end
+        local my = run
+        for _, after in ipairs({ 0, 1.5, 5, 9, 25 }) do
+            task.delay(after, function()
+                if my == run and raining and rainAt == now then pcall(Listen) end
+            end)
+        end
+    end
+    Bind(Lighting.ChildAdded, function(o)
+        if o.Name == "CherryFx" then return end
+        if TellsRain(o.Name) then
+            skies[o] = math.huge
+            if S.NoWeather then
+                sharp = sharp or not raining
+                Begin(os.clock())
+            end
+        end
+        if raining and S.NoWeather then pcall(HoldLight) end
+    end)
+    Bind(Lighting.ChildRemoved, function(o) skies[o] = nil end)
+    Bind(game:GetService("LogService").MessageOut, function(text, kind)
+        if not S.NoWeather or kind ~= Enum.MessageType.MessageOutput or #text > 60 or text:find("TokiMeki", 1, true) then return end
+        if not TellsRain(text) or text:lower():find("stop") or text:lower():find("end") then return end
+        said = os.clock()
+        sharp = sharp or not raining
+        Begin(said)
+    end)
+
     function Cx.SetClearWeather(on)
         run += 1
         local my = run
+        raining, sharp, lastWet, said = false, false, -100, -100
         if not on then
             pcall(FreeLight)
             table.clear(before)
             drySince = os.clock()
             for p, was in pairs(hidden) do pcall(ShowPart, p, was) end
-            for o, was in pairs(off) do pcall(function() o[was[1]] = was[2] end) end
+            for o, was in pairs(off) do
+                if mutes[o] then Unmute(o) else pcall(function() o[was[1]] = was[2] end) end
+            end
             for o, home in pairs(pulled) do pcall(function() o.Parent = home end) end
             table.clear(hidden)
             table.clear(off)
             table.clear(pulled)
+            table.clear(guessed)
             for _, k in pairs(kinds) do k.tried = nil end
             return
         end
@@ -8964,27 +9181,36 @@ Cx.Part(function()
                 end)
                 if my ~= run then return end
             end
-            local function Stopped() return my ~= run or not Alive end
+        end)
+        task.spawn(function()
             Mark("before")
             looked = os.clock() - 58 -- the first look: at once when it rains, else in 2 seconds
             while Alive and my == run do -- the game turns its rain on again: off it goes
-                task.wait(0.5)
-                if my ~= run then return end
                 local now = os.clock()
-                local raining = now - wet < 4
+                local wetNow = now - wet < 4 or now - said < 8 or RainySky(now)
                 for o in pairs(pulled) do -- splashes still come into the folder that was taken out
-                    if not o:IsA("BasePart") and #o:GetChildren() > 0 then raining = true end
+                    if not o:IsA("BasePart") and #o:GetChildren() > 0 then wetNow = true end
                 end
-                if raining then lastWet = now end
-                pcall(Light, now - lastWet < 12, now)
-                if not looking and now - looked > (raining and not next(drops) and 10 or 60) then
-                    task.spawn(function()
-                        local ok, err = pcall(FindDrops, Stopped, raining)
-                        looking = false
-                        if not ok then warn("[TokiMeki] clear weather: " .. tostring(err)) end
-                    end)
+                if wetNow then
+                    Begin(now)
+                elseif raining and now - lastWet >= 12 then
+                    raining, sharp = false, false
+                    for o in pairs(guessed) do -- goes on after the rain: it was just music
+                        if o.IsPlaying then Unmute(o) end
+                    end
+                    table.clear(guessed)
+                end
+                pcall(Light, raining, now)
+                -- not found yet: every 4 seconds in the first 20, then now and then
+                if not looking and now - looked > (raining and (not caught and now - rainAt < 20 and 4 or 15) or 60) then
+                    Look()
                 elseif not looking then
                     pcall(PullHomes)
+                end
+                if raining and (sharp or caught) then
+                    for id, k in pairs(kinds) do
+                        if k.weather then Learn("kinds", id, true) end
+                    end
                 end
                 for o in pairs(pulled) do -- the game put it back
                     if o.Parent then pulled[o] = o.Parent o.Parent = nil end
@@ -9002,15 +9228,14 @@ Cx.Part(function()
                 end
                 for o, was in pairs(off) do
                     if not o:IsDescendantOf(game) then
-                        off[o] = nil
-                    elseif was[1] == "Volume" then
-                        if o.Volume > 0 then was[2] = o.Volume o.Volume = 0 end
-                    elseif o.Enabled then
+                        if mutes[o] then Unmute(o) else off[o] = nil end
+                    elseif was[1] == "Enabled" and o.Enabled then
                         was[2] = true
                         o.Enabled = false
                         if o:IsA("ParticleEmitter") then o:Clear() end
                     end
                 end
+                task.wait(0.5)
             end
         end)
     end

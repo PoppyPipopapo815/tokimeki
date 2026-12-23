@@ -65,7 +65,7 @@ Search for a player and tap their name to open their profile. From there you can
 
 ### Animation
 
-76 styles for walk, run, fall, jump, swim, climb and idle: Roblox's own, old and new, plus popular ones made by players. Use a full set or mix them. Other players see them too. Needs an R15 avatar.
+76 styles for walk, run, fall, jump, swim, climb and idle: Roblox's own, old and new, plus popular ones made by players. Use a full set or mix them. Other players see them too. Needs an R15 avatar. Type a name in the search bar to find one fast.
 
 ### Shaders
 
@@ -86,7 +86,7 @@ Only you see the shaders.
 | **Sky floor** | Places a floor under your feet, anywhere |
 | **FPS saver** | Fewer effects for a smoother game |
 | **Light effects** | A simpler sky and shaders for slow devices. Turns on by itself when your FPS stays low |
-| **Clear weather** | Takes rain and snow away and brings back bright, sunny light, on your screen only. Also gives more FPS |
+| **Clear weather** | Takes rain and snow away, mutes the rain sound and brings back bright, sunny light, on your screen only. Also gives more FPS |
 | **Server hop and rejoin** | Pick another server from a list, or rejoin the one you're in |
 
 ### About
