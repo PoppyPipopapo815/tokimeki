@@ -61,7 +61,7 @@ local S = {
 -- Fly, walk speed, checkpoint and the other extra tools keep their state and
 -- functions in this one table: Luau allows only 200 locals in the main chunk.
 local Cx = {
-    version = "1.5", build = 60,
+    version = "1.5", build = 62,
     defaultFallY = workspace.FallenPartsDestroyHeight, -- read before void protection changes it
     flying = false,
     flySpeed = 50,
@@ -2094,10 +2094,18 @@ local function StripClone(model)
             d.CanTouch = false
             d.CanQuery = false
             d.Massless = true
+        elseif d:IsA("JointInstance") or d:IsA("WeldConstraint") then
+            -- copied while sitting: still fastened to the chair or to somebody else
+            local a, b = d.Part0, d.Part1
+            if a and not a:IsDescendantOf(model) or b and not b:IsDescendantOf(model) then d:Destroy() end
         end
     end
     local hum = model:FindFirstChildOfClass("Humanoid")
     if hum then
+        pcall(function()
+            hum.Sit = false
+            hum.EvaluateStateMachine = false -- or it makes its own torso and head solid again
+        end)
         hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
         hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
         local animator = hum:FindFirstChildOfClass("Animator")
@@ -2118,6 +2126,7 @@ end
 local function StopMirror()
     pcall(function() RunService:UnbindFromRenderStep("CherryMirror") end)
     if mirror then
+        if mirror.soft then mirror.soft:Disconnect() end
         if mirror.model then mirror.model:Destroy() end
         mirror = nil
     end
@@ -2198,6 +2207,16 @@ local function StartMirror()
         want = want,
         dh = RootHeight(model) - RootHeight(char),
     }
+    -- it stands inside your own body: one solid part in it would throw you through the air
+    local solid = {}
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") then table.insert(solid, p) end
+    end
+    mirror.soft = Bind(RunService.Stepped, function()
+        for _, p in ipairs(solid) do
+            if p.CanCollide then p.CanCollide = false end
+        end
+    end)
     local measureAt = 0
     RunService:BindToRenderStep("CherryMirror", Enum.RenderPriority.Character.Value + 1, function(dt)
         local c = Player.Character
@@ -4340,22 +4359,28 @@ function Cx.BuildShaders()
         if not s then
             if amount == 0 then return end
             s = { base = now }
+            if Cx.GameLight then s.base = Cx.GameLight(o, prop, now) end
             slots[prop] = s
         elseif now ~= s.last then
             s.base = now
         end
         local v = s.base
-        if amount ~= 0 then v = make(s.base) end
+        if Cx.FairLight then v = Cx.FairLight(o, prop, v) end -- CLEAR WEATHER: start from the sunny value
+        if amount ~= 0 then v = make(v) end
+        s.busy = true
         if v ~= now then o[prop] = v end
         s.last = o[prop]
+        s.busy = false
     end
+    function Cx.OwnSlot(o, prop) return owned[o] and owned[o][prop] end
     local function GiveBack()
-        for o, slots in pairs(owned) do
+        local all = owned
+        owned = {}
+        for o, slots in pairs(all) do
             for prop, s in pairs(slots) do
                 pcall(function() if o[prop] == s.last then o[prop] = s.base end end)
             end
         end
-        table.clear(owned)
     end
     -- the map's own Atmosphere or Sky; ours only while it's needed and the map has none
     local function MapObject(class, key, needed, props)
@@ -5722,7 +5747,7 @@ Cx.Part(function()
     ToggleRow(Pages.misc, "fps saver", "fewer effects, more fps", "FpsSaver", function(on)
         task.spawn(SetFpsSaver, on)
     end)
-    ToggleRow(Pages.misc, "clear weather", "hides rain & snow, only for you", "NoWeather", function(on)
+    ToggleRow(Pages.misc, "clear weather", "no rain, bright light, only for you", "NoWeather", function(on)
         Cx.SetClearWeather(on)
         Notify(on and "clear weather on" or "clear weather off")
     end)
@@ -7081,6 +7106,17 @@ end)
 function Cx.BuildAnims()
     -- name, idle, looking around, walk, run, jump, climb, fall, swim, floating
     local PACKS = {
+        { "default", 507766388, 507766666, 507777826, 507767714, 507765000, 507765644, 507767968, 507784897, 507785072 },
+        { "old school", 5319828216, 5319831086, 5319847204, 5319844329, 5319841935, 5319816685, 5319839762, 5319850266, 5319852613 },
+        { "rthro", 2510196951, 2510197257, 2510202577, 2510198475, 2510197830, 2510192778, 2510195892, 2510199791, 2510201162 },
+        { "adidas sports", 18537376492, 18537371272, 18537392113, 18537384940, 18537380791, 18537363391, 18537367238, 18537389531, 18537387180 },
+        { "adidas community", 122257458498464, 102357151005774, 122150855457006, 82598234841035, 75290611992385, 88763136693023, 98600215928904, 133308483266208, 109346520324160 },
+        { "adidas aura", 110211186840347, 114191137265065, 83842218823011, 118320322718866, 109996626521204, 97824616490448, 95603166884636, 134530128383903, 94922130551805 },
+        { "wicked popular", 118832222982049, 76049494037641, 92072849924640, 72301599441680, 104325245285198, 131326830509784, 121152442762481, 99384245425157, 113199415118199 },
+        { "wicked dance", 92849173543269, 132238900951109, 73718308412641, 135515454877967, 78508480717326, 129447497744818, 78147885297412, 110657013921774, 129183123083281 },
+        { "bold", 16738333868, 16738334710, 16738340646, 16738337225, 16738336650, 16738332169, 16738333171, 16738339158, 16738339817 },
+        { "catwalk glam", 133806214992291, 94970088341563, 109168724482748, 81024476153754, 116936326516985, 119377220967554, 92294537340807, 134591743181628, 98854111361360 },
+        { "unboxed", 98281136301627, 138183121662404, 90478085024465, 134824450619865, 121454505477205, 121145883950231, 94788218468396, 105962919001086, 129126268464847 },
         { "ninja", 656117400, 656118341, 656121766, 656118852, 656117878, 656114359, 656115606, 656119721, 656121397 },
         { "vampire", 1083445855, 1083450166, 1083473930, 1083462077, 1083455352, 1083439238, 1083443587, 1083464683, 1083467779 },
         { "princess", 941003647, 941013098, 941028902, 941015281, 941008832, 940996062, 941000007, 941018893, 941025398 },
@@ -7101,6 +7137,53 @@ function Cx.BuildAnims()
         { "werewolf", 1083195517, 1083214717, 1083178339, 1083216690, 1083218792, 1083182000, 1083189019, 1083222527, 1083225406 },
         { "zombie", 616158929, 616160636, 616168032, 616163682, 616161997, 616156119, 616157476, 616165109, 616166655 },
         { "patrol", 1149612882, 1150842221, 1151231493, 1150967949, 1150944216, 1148811837, 1148863382, 1151204998, 1151221899 },
+        -- made by other players and brands: the shop items (walk, run, fall, jump, swim, climb, idle). The
+        -- animations inside them are looked up the first time one is used (packids.json)
+        { "katseye", shop = { 105967194765350, 140179859838109, 84737112249504, 121868657321572, 87465102258861, 130399277423748, 125286451593779 } },
+        { "billie eilish", shop = { 74056522836252, 107895705891639, 132771121298158, 114806832298003, 78340083978503, 95937554524959, 82009039247070 } },
+        { "glow motion", shop = { 124733969277188, 91745899537026, 76868289213402, 126137138096765, 78813763153341, 122281742555667, 72213510878866 } },
+        { "cute kawaii", shop = { 134893286312907, 114496981964667, 78668034869322, 78753669029804, 77472834006636, 114544880037945, 87378581612013 } },
+        { "jolly", shop = { 83096586914276, 71971990553119, 83063007119941, 86777047181866, 71637541197973, 73563861115457, 121468276202179 } },
+        { "aura float", shop = { 131290152729043, 77610456891399, 74203422263286, 74451563346167, 110044773049875, 116293937663140, 75638427965557 } },
+        { "victoria model", shop = { 116254697237169, 123079125703048, 74672131231886, 91133124065771, 121980654863805, 72034200995655, 103718214826066 } },
+        { "cyberpsycho", shop = { 100111337369366, 80582666965985, 100284631246078, 101553124918760, 73932254515337, 91302282894680, 119746358129482 } },
+        { "doll", shop = { 73488864835464, 90126309265051, 99977942446739, 118036998124357, 133772806040245, 86104031977265, 109401010312897 } },
+        { "cute bouncy", shop = { 105398643971664, 81980688988481, 91206221270256, 95845383984913, 137674505873151, 77455242814172, 112758171987743 } },
+        { "angel float", shop = { 98178584535094, 120880326870608, 98791635084597, 140709061221147, 133193009842625, 132683235998205, 138791542100078 } },
+        { "cute wave", shop = { 105983703270796, 132565671235504, 88582791671646, 75211096170063, 72620812593886, 134283157573581, 110604733161954 } },
+        { "mini me", shop = { 123499402060535, 108064018869475, 81914368217933, 77719056586289, 133063333973854, 122736580472463, 118862283492023 } },
+        { "competent", shop = { 123321628856372, 121093676807537, 93095471463296, 97770192168063, 76929827202134, 97137023603110, 119086399545479 } },
+        { "it girl", shop = { 90277175857099, 111476936032056, 125665759397426, 112646876784472, 114352975745413, 129595215811160, 120992094851618 } },
+        { "cute joy", shop = { 84929464233480, 136095340410517, 99857206072384, 91003269917350, 83689554087147, 92360639959809, 106422977106635 } },
+        { "chibi", shop = { 103849563001453, 136485344017634, 110743159760232, 85211239912050, 121372042956337, 140486275218961, 103179664605636 } },
+        { "bicycle", shop = { 78201729008814, 82563400820481, 116348378285841, 107759406184171, 77327275394482, 106713991255001, 110301614683999 } },
+        { "cute sit", shop = { 118167050072619, 113254670339077, 99664258493491, 124327113511763, 112149520105094, 125102831404256, 110542674051174 } },
+        { "joyful", shop = { 139313407695532, 79320869574382, 131117498790057, 131930671650999, 126095360657826, 96747830207189, 115993266440776 } },
+        { "r6 survivor", shop = { 127283838990258, 132471521372294, 107615688046955, 137934973717401, 138445851536606, 111862482779638, 79575948465396 } },
+        { "fairy", shop = { 70694340291974, 121135476621722, 87787512377012, 124909042161301, 117829242170557, 140475232307421, 89083151597904 } },
+        { "r6 modern", shop = { 124988819613327, 99901926147031, 129580654694779, 116343198036897, 99928806802401, 110907985002120, 104406060298008 } },
+        { "anime girl", shop = { 118460778792477, 92063337157472, 86578079037041, 131413728351657, 130983280832971, 98643530987165, 78183721668320 } },
+        { "sleepy zombie", shop = { 107449839532520, 104584436783768, 86816538631152, 87268353516404, 92739431698158, 132818206237851, 119892349337465 } },
+        { "swordsman", shop = { 94592212795048, 112472072663118, 111518283525040, 134760817926751, 73916168921479, 140192747449146, 101628587972724 } },
+        { "korblox", shop = { 96668730060111, 87958459715797, 115448742289675, 90348684874438, 137429619170103, 133693211721131, 99387492322287 } },
+        { "glitch", shop = { 128190163643941, 121934531969232, 108245427497486, 115414916728373, 90839362430731, 95898854434873, 107245650589762 } },
+        { "tsundere", shop = { 108526601061721, 76151663022671, 94236133353214, 83923174202568, 81953883148936, 73379865259884, 114875140433256 } },
+        { "emo aura", shop = { 91102198537347, 77210591876650, 95117093930538, 123882301747791, 95685828345272, 131813760681065, 127580418054168 } },
+        { "vibing", shop = { 78358136553727, 89671418002934, 95160187466407, 121746049115978, 133326424619130, 137813014236039, 83722924052224 } },
+        { "secret agent", shop = { 104724130283444, 86044573374946, 102469518998022, 90413927505422, 120149490597139, 78168066364210, 92218190346839 } },
+        { "dizzy", shop = { 81054479341998, 105873418863090, 78281355074909, 121811306911133, 97259493650901, 117513930450845, 137255148783720 } },
+        { "nonchalant", shop = { 125611743000994, 88865794201668, 118450647827858, 107221788639672, 96444605185114, 119095716889455, 107123120166007 } },
+        { "realistic", shop = { 139525865069063, 130062168996362, 88683402647046, 90526784917601, 83944244201171, 94323572155517, 114822686413694 } },
+        { "spider hero", shop = { 89415990707521, 94788684136734, 74735559532482, 122116140777779, 91804560705435, 81017611230610, 98498958085614 } },
+        { "ghoul", shop = { 116022874958585, 112734296077543, 80620104261118, 71865240269363, 130029645154775, 133899475603776, 76989014478397 } },
+        { "r6 classic", shop = { 81418689285592, 136312347048580, 75362328318455, 78528539300829, 74692454929935, 92902598283305, 107510976901968 } },
+        { "r6 think", shop = { 93952528577974, 70841708593861, 93811344606236, 79534551779955, 99559196758012, 114158755065309, 137273817835971 } },
+        { "gyaru", shop = { 134475730682161, 76990605488118, 87497678199524, 77117607881594, 81891537510998, 102628481691065, 93285939059101 } },
+        { "chill boy", shop = { 125935884379030, 140668178711040, 90121153486837, 121044668035612, 74464049474878, 107026478538282, 79638430446468 } },
+        { "flying aura", shop = { 92930058986667, 101026325251832, 132303258335826, 91252889953188, 74308699327957, 108889451290135, 73989458214808 } },
+        { "animatronic", shop = { 134168450460030, 90846537286775, 103651923804354, 93439028227818, 90773108715760, 91870702348480, 101544755943444 } },
+        { "sans", shop = { 133278416896063, 92706100850185, 89136705428977, 111618306974792, 75168138059254, 70913664505920, 116495170219410 } },
+        { "retro 2010", shop = { 129749410696991, 126167863102982, 84245697389145, 96428781605971, 102026332503955, 85473106449902, 125766793339975 } },
     }
     local STATES = { idle = { 2, 3 }, walk = { 4 }, run = { 5 }, jump = { 6 }, climb = { 7 }, fall = { 8 }, swim = { 9 }, swimidle = { 10 } }
     local PARTS = {
@@ -7111,6 +7194,65 @@ function Cx.BuildAnims()
     local ORDER = { "all", "walk", "run", "fall", "jump", "swim", "climb", "idle" }
     local byName = {}
     for _, p in ipairs(PACKS) do byName[p[1]] = p end
+    local ITEM = { walk = 1, run = 2, fall = 3, jump = 4, swim = 5, swimidle = 5, climb = 6, idle = 7 }
+    local known, knownDirty = ReadJSON("packids.json", nil), false
+    if type(known) ~= "table" then known = {} end
+    local function Inside(item, state) -- the two animations in a shop item, nil if it can't be read
+        local key = tostring(item)
+        if known[key] then return known[key] end
+        local found = {}
+        local function Look(o)
+            if not o:IsA("Animation") then return end
+            local id = tonumber(o.AnimationId:match("(%d+)%D*$"))
+            if id and id > 0 then table.insert(found, { id = id, home = o.Parent and o.Parent.Name:lower() or "", name = o.Name }) end
+        end
+        pcall(function()
+            for _, o in ipairs(game:GetObjects("rbxassetid://" .. key)) do
+                Look(o)
+                for _, d in ipairs(o:GetDescendants()) do Look(d) end
+                o:Destroy()
+            end
+        end)
+        if #found == 0 then -- executors without GetObjects: Roblox dresses a dummy with it
+            pcall(function()
+                local move = state == "swimidle" and "swim" or state
+                local d = Instance.new("HumanoidDescription")
+                d[move:sub(1, 1):upper() .. move:sub(2) .. "Animation"] = item
+                local dummy = Players:CreateHumanoidModelFromDescription(d, Enum.HumanoidRigType.R15)
+                for _, home in ipairs(move == "swim" and { "swim", "swimidle" } or { move }) do
+                    local folder = dummy.Animate:FindFirstChild(home)
+                    for _, a in ipairs(folder and folder:GetChildren() or {}) do Look(a) end
+                end
+                dummy:Destroy()
+            end)
+        end
+        if #found == 0 then return nil end
+        table.sort(found, function(a, b)
+            if a.home ~= b.home then return a.home < b.home end
+            return a.name < b.name
+        end)
+        local second = found[2] or found[1]
+        for _, f in ipairs(found) do
+            if f.home == "swimidle" then second = f break end
+        end
+        known[key] = { found[1].id, second.id }
+        if not knownDirty then
+            knownDirty = true
+            task.delay(2, function()
+                knownDirty = false
+                WriteJSON("packids.json", known)
+            end)
+        end
+        return known[key]
+    end
+    local function IdOf(pack, state, i) -- nil: a shop item that isn't looked up yet
+        if not pack.shop then
+            local columns = STATES[state]
+            return "rbxassetid://" .. pack[columns[math.min(i, #columns)]]
+        end
+        local ids = known[tostring(pack.shop[ITEM[state]])]
+        return ids and "rbxassetid://" .. ids[(state == "swimidle" or state == "idle" and i > 1) and 2 or 1] or nil
+    end
 
     local pick = {} -- [state] = pack name
     local saved = ReadJSON("animations.json", nil)
@@ -7164,8 +7306,27 @@ function Cx.BuildAnims()
             repeat task.wait(0.3) until not Current() or not hum.Sit
             if not Current() then return end
         end
+        local left, missing = 0, false -- look up what isn't known yet, all at the same time
+        for state, name in pairs(pick) do
+            local pack = byName[name]
+            if pack and pack.shop and state ~= "swimidle" and not IdOf(pack, state, 1) then
+                left += 1
+                task.spawn(function()
+                    if not Inside(pack.shop[ITEM[state]], state) then missing = true end
+                    left -= 1
+                end)
+            end
+        end
+        if left > 0 then
+            if tell then Notify("loading the animation") end
+            local stop = os.clock() + 12
+            while left > 0 and os.clock() < stop do task.wait(0.05) end
+            if left > 0 then missing = true end
+            if not Current() or script.Disabled then return end
+        end
+        if missing and tell then Notify("part of it didn't load") end
         local list = {}
-        for state, columns in pairs(STATES) do
+        for state in pairs(STATES) do
             local folder = script:FindFirstChild(state)
             local anims = {}
             for _, a in ipairs(folder and folder:GetChildren() or {}) do
@@ -7175,7 +7336,7 @@ function Cx.BuildAnims()
             for i, a in ipairs(anims) do
                 if a.AnimationId ~= ours[a] then normal[a] = a.AnimationId end -- your avatar's own, also when the game sets it late
                 local pack = byName[pick[state]]
-                local id = pack and "rbxassetid://" .. pack[columns[math.min(i, #columns)]] or normal[a]
+                local id = pack and IdOf(pack, state, i) or normal[a]
                 if a.AnimationId ~= id then table.insert(list, { a, id }) end
             end
         end
@@ -7232,6 +7393,16 @@ function Cx.BuildAnims()
     -- THE PAGE: like the emotes, every style is a tile with Roblox's own picture of the move, and only
     -- the tile under your mouse plays it. Nothing else on the page moves, so it costs no fps.
     local PICS = { -- walk, run, fall, jump, swim, climb, idle
+        ["old school"] = { 5319909330, 5319900634, 5319914476, 5319917561, 5319927054, 5319931619, 5319922112 },
+        rthro = { 2510242378, 2510238627, 2510233257, 2510236649, 2510240941, 2510230574, 2510235063 },
+        ["adidas sports"] = { 18538146480, 18538133604, 18538164337, 18538153691, 18538158932, 18538170170, 18538150608 },
+        ["adidas community"] = { 106810508343012, 124765145869332, 93993406355955, 115715495289805, 106537993816942, 123695349157584, 126354114956642 },
+        ["adidas aura"] = { 75183215343859, 123973978164540, 99457463463495, 129527230938281, 119007025452432, 140398319728398, 73137983344853 },
+        ["wicked popular"] = { 133304526526319, 136276875045281, 83937116921114, 130373407996664, 128475661806875, 135810009801094, 101839542383818 },
+        ["wicked dance"] = { 94133616443608, 79789194522561, 124742764102674, 111157411630082, 135050138303161, 123509187015792, 82682578794949 },
+        bold = { 16744219182, 16744214662, 16744207822, 16744212581, 16744217055, 16744204409, 16744209868 },
+        ["catwalk glam"] = { 103190462987721, 75036746190467, 72706690305027, 138641066989023, 112231179705221, 104741822987331, 101279640971758 },
+        unboxed = { 128339543796138, 114998633936467, 125108870423182, 110418911914024, 137392271797713, 117011755848398, 82219139681769 },
         ninja = { 658831143, 658830056, 658831500, 658832070, 658832807, 658833139, 658832408 },
         vampire = { 1113741192, 1113740510, 1113742092, 1113742359, 1113742944, 1113743239, 1113742618 },
         stylish = { 619512767, 619512153, 619511417, 619511974, 619512450, 619509955, 619511648 },
@@ -7344,6 +7515,16 @@ function Cx.BuildAnims()
     end
     local function Play(t)
         local stage = t.stage
+        local pack = t.name and byName[t.name]
+        if not t.want and pack and pack.shop then -- its first time: look it up, the picture stays meanwhile
+            local move = t.move
+            task.wait(0.15) -- not for tiles the mouse only passes over
+            if not t.hot or t.move ~= move then return end
+            Inside(pack.shop[ITEM[move]], move)
+            if t.move ~= move then return end
+            t.want = IdOf(pack, move, 1)
+            if not t.hot then return end
+        end
         if not t.pic then
             stage = stage or NewStage(t.frame)
             t.stage = stage
@@ -7432,9 +7613,11 @@ function Cx.BuildAnims()
     local function Want() -- which move every tile should show
         local move = part == "all" and "run" or part
         for _, t in ipairs(tiles) do
-            t.want = t.name and "rbxassetid://" .. byName[t.name][STATES[move][1]] or OwnId(move)
+            local pack = t.name and byName[t.name]
+            t.move = move
+            if pack then t.want = IdOf(pack, move, 1) else t.want = OwnId(move) end
             if t.pic and t.name then
-                t.pic.Image = "rbxthumb://type=Asset&id=" .. PICS[t.name][table.find(ORDER, move) - 1] .. "&w=150&h=150"
+                t.pic.Image = "rbxthumb://type=Asset&id=" .. (pack.shop or PICS[t.name])[table.find(ORDER, move) - 1] .. "&w=150&h=150"
             elseif not t.pic and t.have ~= t.want then
                 t.status.Text = "LOADING"
             end
@@ -7466,7 +7649,7 @@ function Cx.BuildAnims()
             Text = "", TextColor3 = C.Dim, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center,
             Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromScale(0, 0.36), ZIndex = 3, Parent = t.frame,
         }, F.Bold)
-        if not name or PICS[name] then
+        if not name or PICS[name] or byName[name].shop then
             t.pic = New("ImageLabel", {
                 Image = name and "" or "rbxthumb://type=Avatar&id=" .. Player.UserId .. "&w=352&h=352",
                 BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, AnchorPoint = Vector2.new(0.5, 0),
@@ -7524,7 +7707,15 @@ function Cx.BuildAnims()
     OnTabOpen["animation"] = function()
         if #tiles == 0 then
             AddTile(1, nil)
-            for i, p in ipairs(PACKS) do AddTile(i + 1, p[1]) end
+            for i, p in ipairs(PACKS) do
+                AddTile(i + 1, p[1])
+                if i % 11 == 0 then -- a few rows per frame
+                    Want()
+                    Mark()
+                    task.wait()
+                    if not Alive then return end
+                end
+            end
         end
         Want()
         Mark()
@@ -8131,7 +8322,7 @@ Cx.Part(function()
         end
         wrote = os.clock()
         WriteJSON("weather.json", { at = os.date("%m-%d %H:%M:%S"), game = game.PlaceId, added = total, names = list,
-            waiting = tail - head + 1, clear = S.NoWeather, hidden = cleared, kinds = seen, fps = marks, look = found })
+            waiting = tail - head + 1, clear = S.NoWeather, hidden = cleared, kinds = seen, fps = marks, look = found, light = Cx.lightNote })
     end
     Bind(RunService.Heartbeat, Cx.Timed(function()
         burst = 0
@@ -8322,11 +8513,248 @@ Cx.Part(function()
         end
     end
 
-    local run = 0
+    -- THE LIGHT: rain makes a game dark too. The light from before the rain is remembered (light.json, per
+    -- game) and kept while it rains. A game never seen dry gets plain daylight instead. The game's own
+    -- values are followed all the time and put back when the rain is over.
+    local Lighting = game:GetService("Lighting")
+    local LIGHT = {
+        Lighting = { "Brightness", "Ambient", "OutdoorAmbient", "ExposureCompensation", "ColorShift_Top", "ColorShift_Bottom",
+            "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "FogColor", "FogStart", "FogEnd" },
+        Atmosphere = { "Density", "Offset", "Color", "Decay", "Glare", "Haze" },
+        ColorCorrectionEffect = { "Brightness", "Contrast", "Saturation", "TintColor" },
+        Clouds = { "Cover", "Density", "Color" },
+        Sky = { "SkyboxFt", "SkyboxBk", "SkyboxLf", "SkyboxRt", "SkyboxUp", "SkyboxDn" },
+    }
+    local function Lift(c, least)
+        local h, s, v = c:ToHSV()
+        return v < least and Color3.fromHSV(h, s * 0.5, least) or c
+    end
+    local SUNNY = { -- only when it isn't known what this game looks like without rain
+        Lighting = {
+            Brightness = function(v) return math.max(v, 2) end, ExposureCompensation = function(v) return math.max(v, 0) end,
+            Ambient = function(v) return Lift(v, 0.4) end, OutdoorAmbient = function(v) return Lift(v, 0.55) end,
+            FogEnd = function(v) return math.max(v, 5000) end,
+        },
+        Atmosphere = { Density = function(v) return math.min(v, 0.3) end, Haze = function(v) return math.min(v, 1) end },
+        ColorCorrectionEffect = {
+            Brightness = function(v) return math.max(v, 0) end, Saturation = function(v) return math.max(v, 0) end,
+            TintColor = function(v) return Lift(v, 1) end,
+        },
+        Clouds = { Cover = function(v) return math.min(v, 0.5) end, Color = function(v) return Lift(v, 1) end },
+    }
+    local NEUTRAL = { Brightness = 0, Contrast = 0, Saturation = 0, TintColor = Color3.new(1, 1, 1) }
+    local held = {} -- [object] = { [property] = { was = the game's, put = ours, dry = from before the rain } }
+    local dry, before, drySince, drySnap, drySaved = nil, {}, os.clock(), 0, false
+    local lightNote = {}
+    Cx.lightNote = lightNote
+    local function Lights() -- { object, key }
+        local list, n = { { Lighting, "Lighting" } }, {}
+        for _, place in ipairs({ Lighting, workspace.CurrentCamera, workspace:FindFirstChildOfClass("Terrain") }) do
+            for _, o in ipairs(place:GetChildren()) do
+                if LIGHT[o.ClassName] and o.Name ~= "CherryFx" then
+                    local key = o.ClassName .. "|" .. o.Name
+                    n[key] = (n[key] or 0) + 1
+                    table.insert(list, { o, n[key] > 1 and key .. "|" .. n[key] or key })
+                end
+            end
+        end
+        return list
+    end
+    local function Real(o, prop) -- the game's own value, also while SHADERS or this one changed it
+        local now, slot, h = o[prop], Cx.OwnSlot(o, prop), held[o] and held[o][prop]
+        if slot then return now == slot.last and slot.base or now end
+        if h and now == h.put then return h.was end
+        return now
+    end
+    local function Snap()
+        local out = {}
+        for _, l in ipairs(Lights()) do
+            local t = {}
+            if l[1].ClassName ~= "ColorCorrectionEffect" or l[1].Enabled then -- one that's off changes nothing: NEUTRAL
+                for _, prop in ipairs(LIGHT[l[1].ClassName]) do t[prop] = Real(l[1], prop) end
+            end
+            out[l[2]] = t
+        end
+        return out
+    end
+    local function Glow(snap) -- how bright it is, roughly
+        local l = snap.Lighting
+        if not (l and l.Brightness and l.OutdoorAmbient) then return -1 end
+        local _, _, v = l.OutdoorAmbient:ToHSV()
+        return l.Brightness + v * 2 + (l.ExposureCompensation or 0)
+    end
+    local function Pack(snap, back) -- colors as three numbers, for the file
+        local out = {}
+        for key, t in pairs(snap) do
+            out[key] = {}
+            for prop, v in pairs(t) do
+                if back then
+                    out[key][prop] = type(v) == "table" and Color3.new(v[1], v[2], v[3]) or v
+                else
+                    out[key][prop] = typeof(v) == "Color3" and { v.R, v.G, v.B } or v
+                end
+            end
+        end
+        return out
+    end
+    local lights = ReadJSON("light.json", nil)
+    if type(lights) ~= "table" then lights = {} end
+    pcall(function()
+        local mine = lights[tostring(game.PlaceId)]
+        if mine then dry = Pack(mine, true) end
+    end)
+    local function DryOf(o, key, prop)
+        if not dry then return nil end
+        local t = dry[key]
+        if not t and o.ClassName ~= "ColorCorrectionEffect" then -- the game swapped its sky or air for a rainy one
+            for k, other in pairs(dry) do
+                if k:match("^[^|]+") == o.ClassName then t = other break end
+            end
+        end
+        if t and t[prop] ~= nil then return t[prop] end
+        if o.ClassName == "ColorCorrectionEffect" then return NEUTRAL[prop] end -- it came with the rain
+        return nil
+    end
+    -- never exactly the value itself: when the game goes back to it after the rain, that has to be noticed
+    local function Nudge(v)
+        if type(v) == "number" then
+            local by = math.max(math.abs(v), 1) * 0.0002
+            return v > 0.5 and v - by or v + by
+        elseif typeof(v) == "Color3" then
+            return Color3.new(v.R > 0.5 and v.R - 0.004 or v.R + 0.004, v.G, v.B)
+        end
+        return v
+    end
+    local function Fair(o, prop, h, v)
+        local want = h.dry
+        if want == nil then
+            local make = SUNNY[o.ClassName] and SUNNY[o.ClassName][prop]
+            want = make and make(v) or v
+        end
+        return want == v and v or Nudge(want)
+    end
+    local function Put(o, prop, h)
+        if h.busy then return end
+        h.busy = true
+        pcall(function()
+            local now, slot = o[prop], Cx.OwnSlot(o, prop)
+            if slot then -- SHADERS work on this one: they start from the sunny value (FairLight)
+                if not slot.busy and now ~= slot.last then
+                    slot.base = now
+                    o[prop] = slot.last
+                end
+            elseif now ~= h.put then
+                h.was = now
+                local want = Fair(o, prop, h, now)
+                if want ~= now then o[prop] = want end
+                h.put = o[prop]
+            end
+        end)
+        h.busy = false
+    end
+    function Cx.FairLight(o, prop, v)
+        local h = held[o] and held[o][prop]
+        if h then return Fair(o, prop, h, v) end
+        return v
+    end
+    function Cx.GameLight(o, prop, now)
+        local h = held[o] and held[o][prop]
+        if h and now == h.put then return h.was end
+        return now
+    end
+    local function HoldLight()
+        for _, l in ipairs(Lights()) do
+            local o, key = l[1], l[2]
+            if not held[o] then
+                local slots = {}
+                held[o] = slots
+                for _, prop in ipairs(LIGHT[o.ClassName]) do
+                    local want = DryOf(o, key, prop)
+                    if want ~= nil or SUNNY[o.ClassName] and SUNNY[o.ClassName][prop] then
+                        local h = { dry = want, same = dry ~= nil and dry[key] ~= nil }
+                        slots[prop] = h
+                        Put(o, prop, h)
+                        h.conn = o:GetPropertyChangedSignal(prop):Connect(function() Put(o, prop, h) end)
+                    end
+                end
+            end
+        end
+    end
+    local function FreeLight(over) -- over: the rain has stopped
+        local all = held
+        held = {}
+        for o, slots in pairs(all) do
+            for prop, h in pairs(slots) do
+                h.busy = true
+                if h.conn then h.conn:Disconnect() end
+                pcall(function()
+                    -- a sky picture can't be nudged: after the rain it's simply the dry one
+                    if over and h.same and type(h.dry) == "string" then h.was = h.dry end
+                    local slot = Cx.OwnSlot(o, prop)
+                    if slot then
+                        if type(h.was) == "string" then slot.base = h.was end
+                    elseif h.was ~= nil and o[prop] == h.put then
+                        o[prop] = h.was
+                    end
+                end)
+            end
+        end
+    end
+    local function NoteLight() -- weather.json: what the rain changed in this game
+        table.clear(lightNote)
+        table.insert(lightNote, dry and "known" or "never seen dry")
+        for _, l in ipairs(Lights()) do
+            local t = dry and dry[l[2]]
+            if not t then table.insert(lightNote, "new " .. l[2]) end
+            for _, prop in ipairs(LIGHT[l[1].ClassName]) do
+                local now, was = Real(l[1], prop), t and t[prop]
+                if now ~= was and #lightNote < 40 then
+                    table.insert(lightNote, l[2] .. "." .. prop .. " " .. tostring(was) .. " > " .. tostring(now))
+                end
+            end
+        end
+        table.insert(lightNote, "clock " .. math.floor(Lighting.ClockTime * 100) / 100)
+    end
+    local noted = false
+    local function Light(raining, now)
+        if raining then
+            table.clear(before)
+            drySince = now
+            HoldLight()
+            if not noted then
+                noted = true
+                task.delay(10, function() pcall(NoteLight) end)
+            end
+            return
+        end
+        if next(held) then FreeLight(true) end
+        noted = false
+        -- the light from 25 seconds ago is the dry one: many games get dark a little before the rain
+        if now - drySince < 30 or now - drySnap < 5 then return end
+        drySnap = now
+        table.insert(before, Snap())
+        if #before > 6 then table.remove(before, 1) end
+        if #before < 6 then return end
+        dry = before[1]
+        if not drySaved then
+            drySaved = true
+            local id = tostring(game.PlaceId)
+            local old = lights[id] and Pack(lights[id], true)
+            if not old or Glow(dry) >= Glow(old) then
+                lights[id] = Pack(dry)
+                WriteJSON("light.json", lights)
+            end
+        end
+    end
+
+    local run, lastWet = 0, -100
     function Cx.SetClearWeather(on)
         run += 1
         local my = run
         if not on then
+            pcall(FreeLight)
+            table.clear(before)
+            drySince = os.clock()
             for p, was in pairs(hidden) do pcall(ShowPart, p, was) end
             for o, was in pairs(off) do pcall(function() o[was[1]] = was[2] end) end
             for o, home in pairs(pulled) do pcall(function() o.Parent = home end) end
@@ -8359,6 +8787,8 @@ Cx.Part(function()
                 for o in pairs(pulled) do -- splashes still come into the folder that was taken out
                     if not o:IsA("BasePart") and #o:GetChildren() > 0 then raining = true end
                 end
+                if raining then lastWet = now end
+                pcall(Light, now - lastWet < 12, now)
                 if not looking and now - looked > (raining and not next(drops) and 10 or 60) then
                     task.spawn(function()
                         local ok, err = pcall(FindDrops, Stopped, raining)
