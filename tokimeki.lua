@@ -61,7 +61,7 @@ local S = {
 -- Fly, walk speed, checkpoint and the other extra tools keep their state and
 -- functions in this one table: Luau allows only 200 locals in the main chunk.
 local Cx = {
-    version = "1.5", build = 62,
+    version = "1.5", build = 63,
     defaultFallY = workspace.FallenPartsDestroyHeight, -- read before void protection changes it
     flying = false,
     flySpeed = 50,
@@ -7137,53 +7137,53 @@ function Cx.BuildAnims()
         { "werewolf", 1083195517, 1083214717, 1083178339, 1083216690, 1083218792, 1083182000, 1083189019, 1083222527, 1083225406 },
         { "zombie", 616158929, 616160636, 616168032, 616163682, 616161997, 616156119, 616157476, 616165109, 616166655 },
         { "patrol", 1149612882, 1150842221, 1151231493, 1150967949, 1150944216, 1148811837, 1148863382, 1151204998, 1151221899 },
-        -- made by other players and brands: the shop items (walk, run, fall, jump, swim, climb, idle). The
-        -- animations inside them are looked up the first time one is used (packids.json)
-        { "katseye", shop = { 105967194765350, 140179859838109, 84737112249504, 121868657321572, 87465102258861, 130399277423748, 125286451593779 } },
-        { "billie eilish", shop = { 74056522836252, 107895705891639, 132771121298158, 114806832298003, 78340083978503, 95937554524959, 82009039247070 } },
-        { "glow motion", shop = { 124733969277188, 91745899537026, 76868289213402, 126137138096765, 78813763153341, 122281742555667, 72213510878866 } },
-        { "cute kawaii", shop = { 134893286312907, 114496981964667, 78668034869322, 78753669029804, 77472834006636, 114544880037945, 87378581612013 } },
-        { "jolly", shop = { 83096586914276, 71971990553119, 83063007119941, 86777047181866, 71637541197973, 73563861115457, 121468276202179 } },
-        { "aura float", shop = { 131290152729043, 77610456891399, 74203422263286, 74451563346167, 110044773049875, 116293937663140, 75638427965557 } },
-        { "victoria model", shop = { 116254697237169, 123079125703048, 74672131231886, 91133124065771, 121980654863805, 72034200995655, 103718214826066 } },
-        { "cyberpsycho", shop = { 100111337369366, 80582666965985, 100284631246078, 101553124918760, 73932254515337, 91302282894680, 119746358129482 } },
-        { "doll", shop = { 73488864835464, 90126309265051, 99977942446739, 118036998124357, 133772806040245, 86104031977265, 109401010312897 } },
-        { "cute bouncy", shop = { 105398643971664, 81980688988481, 91206221270256, 95845383984913, 137674505873151, 77455242814172, 112758171987743 } },
-        { "angel float", shop = { 98178584535094, 120880326870608, 98791635084597, 140709061221147, 133193009842625, 132683235998205, 138791542100078 } },
-        { "cute wave", shop = { 105983703270796, 132565671235504, 88582791671646, 75211096170063, 72620812593886, 134283157573581, 110604733161954 } },
-        { "mini me", shop = { 123499402060535, 108064018869475, 81914368217933, 77719056586289, 133063333973854, 122736580472463, 118862283492023 } },
-        { "competent", shop = { 123321628856372, 121093676807537, 93095471463296, 97770192168063, 76929827202134, 97137023603110, 119086399545479 } },
-        { "it girl", shop = { 90277175857099, 111476936032056, 125665759397426, 112646876784472, 114352975745413, 129595215811160, 120992094851618 } },
-        { "cute joy", shop = { 84929464233480, 136095340410517, 99857206072384, 91003269917350, 83689554087147, 92360639959809, 106422977106635 } },
-        { "chibi", shop = { 103849563001453, 136485344017634, 110743159760232, 85211239912050, 121372042956337, 140486275218961, 103179664605636 } },
-        { "bicycle", shop = { 78201729008814, 82563400820481, 116348378285841, 107759406184171, 77327275394482, 106713991255001, 110301614683999 } },
-        { "cute sit", shop = { 118167050072619, 113254670339077, 99664258493491, 124327113511763, 112149520105094, 125102831404256, 110542674051174 } },
-        { "joyful", shop = { 139313407695532, 79320869574382, 131117498790057, 131930671650999, 126095360657826, 96747830207189, 115993266440776 } },
-        { "r6 survivor", shop = { 127283838990258, 132471521372294, 107615688046955, 137934973717401, 138445851536606, 111862482779638, 79575948465396 } },
-        { "fairy", shop = { 70694340291974, 121135476621722, 87787512377012, 124909042161301, 117829242170557, 140475232307421, 89083151597904 } },
-        { "r6 modern", shop = { 124988819613327, 99901926147031, 129580654694779, 116343198036897, 99928806802401, 110907985002120, 104406060298008 } },
-        { "anime girl", shop = { 118460778792477, 92063337157472, 86578079037041, 131413728351657, 130983280832971, 98643530987165, 78183721668320 } },
-        { "sleepy zombie", shop = { 107449839532520, 104584436783768, 86816538631152, 87268353516404, 92739431698158, 132818206237851, 119892349337465 } },
-        { "swordsman", shop = { 94592212795048, 112472072663118, 111518283525040, 134760817926751, 73916168921479, 140192747449146, 101628587972724 } },
-        { "korblox", shop = { 96668730060111, 87958459715797, 115448742289675, 90348684874438, 137429619170103, 133693211721131, 99387492322287 } },
-        { "glitch", shop = { 128190163643941, 121934531969232, 108245427497486, 115414916728373, 90839362430731, 95898854434873, 107245650589762 } },
-        { "tsundere", shop = { 108526601061721, 76151663022671, 94236133353214, 83923174202568, 81953883148936, 73379865259884, 114875140433256 } },
-        { "emo aura", shop = { 91102198537347, 77210591876650, 95117093930538, 123882301747791, 95685828345272, 131813760681065, 127580418054168 } },
-        { "vibing", shop = { 78358136553727, 89671418002934, 95160187466407, 121746049115978, 133326424619130, 137813014236039, 83722924052224 } },
-        { "secret agent", shop = { 104724130283444, 86044573374946, 102469518998022, 90413927505422, 120149490597139, 78168066364210, 92218190346839 } },
-        { "dizzy", shop = { 81054479341998, 105873418863090, 78281355074909, 121811306911133, 97259493650901, 117513930450845, 137255148783720 } },
-        { "nonchalant", shop = { 125611743000994, 88865794201668, 118450647827858, 107221788639672, 96444605185114, 119095716889455, 107123120166007 } },
-        { "realistic", shop = { 139525865069063, 130062168996362, 88683402647046, 90526784917601, 83944244201171, 94323572155517, 114822686413694 } },
-        { "spider hero", shop = { 89415990707521, 94788684136734, 74735559532482, 122116140777779, 91804560705435, 81017611230610, 98498958085614 } },
-        { "ghoul", shop = { 116022874958585, 112734296077543, 80620104261118, 71865240269363, 130029645154775, 133899475603776, 76989014478397 } },
-        { "r6 classic", shop = { 81418689285592, 136312347048580, 75362328318455, 78528539300829, 74692454929935, 92902598283305, 107510976901968 } },
-        { "r6 think", shop = { 93952528577974, 70841708593861, 93811344606236, 79534551779955, 99559196758012, 114158755065309, 137273817835971 } },
-        { "gyaru", shop = { 134475730682161, 76990605488118, 87497678199524, 77117607881594, 81891537510998, 102628481691065, 93285939059101 } },
-        { "chill boy", shop = { 125935884379030, 140668178711040, 90121153486837, 121044668035612, 74464049474878, 107026478538282, 79638430446468 } },
-        { "flying aura", shop = { 92930058986667, 101026325251832, 132303258335826, 91252889953188, 74308699327957, 108889451290135, 73989458214808 } },
-        { "animatronic", shop = { 134168450460030, 90846537286775, 103651923804354, 93439028227818, 90773108715760, 91870702348480, 101544755943444 } },
-        { "sans", shop = { 133278416896063, 92706100850185, 89136705428977, 111618306974792, 75168138059254, 70913664505920, 116495170219410 } },
-        { "retro 2010", shop = { 129749410696991, 126167863102982, 84245697389145, 96428781605971, 102026332503955, 85473106449902, 125766793339975 } },
+        -- made by other players and brands. shop = the items their pictures come from (walk, run, fall, jump, swim, climb, idle).
+        -- Never look the animations up while playing: opening one shop item stops the whole game for almost half a second.
+        { "katseye", 108187809145790, 72329200359275, 99182913548783, 73117360545482, 103632305262747, 106213237973858, 127802717128367, 134148268480210, 138619485942849, shop = { 105967194765350, 140179859838109, 84737112249504, 121868657321572, 87465102258861, 130399277423748, 125286451593779 } },
+        { "billie eilish", 102934602884410, 92151291669373, 81877886552514, 100920560634123, 117602630922781, 117873469361430, 81072141180299, 121824746242877, 78535650384589, shop = { 74056522836252, 107895705891639, 132771121298158, 114806832298003, 78340083978503, 95937554524959, 82009039247070 } },
+        { "glow motion", 137764781910579, 96439737641086, 85809016093530, 101925097435036, 74159004634379, 108236155509584, 98070939608691, 83003487432457, 112946194103503, shop = { 124733969277188, 91745899537026, 76868289213402, 126137138096765, 78813763153341, 122281742555667, 72213510878866 } },
+        { "cute kawaii", 72311682331639, 117622707854191, 118582510545072, 107212872423561, 112952548321695, 126383408493776, 83307333809322, 106190456017627, 74021888138270, shop = { 134893286312907, 114496981964667, 78668034869322, 78753669029804, 77472834006636, 114544880037945, 87378581612013 } },
+        { "jolly", 89394075596712, 136145727878709, 83277136078444, 124419804298310, 122115816220842, 107190574095036, 85263802503331, 88312156888529, 99765898988753, shop = { 83096586914276, 71971990553119, 83063007119941, 86777047181866, 71637541197973, 73563861115457, 121468276202179 } },
+        { "aura float", 133226513780673, 86910986368891, 84782014405060, 85232146719894, 140300561900880, 94364927317793, 129591520941189, 117741052845105, 133871172755161, shop = { 131290152729043, 77610456891399, 74203422263286, 74451563346167, 110044773049875, 116293937663140, 75638427965557 } },
+        { "victoria model", 132069965396465, 96056370055847, 84814915379579, 84814915379579, 78163261581163, 87772134905508, 110073924253388, 106190456017627, 78912734510185, shop = { 116254697237169, 123079125703048, 74672131231886, 91133124065771, 121980654863805, 72034200995655, 103718214826066 } },
+        { "cyberpsycho", 94418987590225, 132444039427764, 112262361794986, 110912029838914, 70769003518234, 127709985221077, 121487470881993, 80243731911055, 113596531758055, shop = { 100111337369366, 80582666965985, 100284631246078, 101553124918760, 73932254515337, 91302282894680, 119746358129482 } },
+        { "doll", 83032187271383, 115529157356739, 78434960966537, 129768396663808, 75369057994828, 112371892133970, 81027444073311, 112410424297158, 95530922515936, shop = { 73488864835464, 90126309265051, 99977942446739, 118036998124357, 133772806040245, 86104031977265, 109401010312897 } },
+        { "cute bouncy", 88464649697812, 120712697072374, 98713727778027, 133955346539948, 124147147418885, 95542189442725, 128620818122982, 98638030176770, 134165122649587, shop = { 105398643971664, 81980688988481, 91206221270256, 95845383984913, 137674505873151, 77455242814172, 112758171987743 } },
+        { "angel float", 97116579805117, 90292885241272, 85536883688667, 72582265422296, 134001381385845, 129249610186292, 89775297951588, 107621999858970, 130753657210751, shop = { 98178584535094, 120880326870608, 98791635084597, 140709061221147, 133193009842625, 132683235998205, 138791542100078 } },
+        { "cute wave", 138772183299685, 132471610123742, 104224852261651, 132041825611003, 75191400131435, 107405177948245, 95038162135687, 86720293845304, 76282514549219, shop = { 105983703270796, 132565671235504, 88582791671646, 75211096170063, 72620812593886, 134283157573581, 110604733161954 } },
+        { "mini me", 95740666194832, 95740666194832, 83682154404268, 86046103059668, 75710495467494, 95003197762953, 139409132577179, 77815733207740, 70471674713701, shop = { 123499402060535, 108064018869475, 81914368217933, 77719056586289, 133063333973854, 122736580472463, 118862283492023 } },
+        { "competent", 125658827625997, 96433331967523, 129637720447430, 72670835133159, 124696493648027, 114950089291867, 120754868575573, 71646297058121, 97164547183015, shop = { 123321628856372, 121093676807537, 93095471463296, 97770192168063, 76929827202134, 97137023603110, 119086399545479 } },
+        { "it girl", 132232079260125, 102440789796215, 86579666661215, 83336349930143, 103382156539106, 77385815954046, 127262648208409, 88445879299574, 118823170499759, shop = { 90277175857099, 111476936032056, 125665759397426, 112646876784472, 114352975745413, 129595215811160, 120992094851618 } },
+        { "cute joy", 137426886866275, 125627081294873, 120410457392704, 120410457392704, 79711205914160, 122467805830338, 136048375901165, 117549548333275, 96749602395962, shop = { 84929464233480, 136095340410517, 99857206072384, 91003269917350, 83689554087147, 92360639959809, 106422977106635 } },
+        { "chibi", 97384777119919, 128055646531003, 111012968948132, 87544781988481, 85629495208423, 70774577087790, 85731989945385, 97153834582507, 109521754177979, shop = { 103849563001453, 136485344017634, 110743159760232, 85211239912050, 121372042956337, 140486275218961, 103179664605636 } },
+        { "bicycle", 126390120399173, 136791517336633, 98707881660541, 102775737211919, 129144847881258, 88267082364595, 110684787086498, 116700888013068, 87621024705272, shop = { 78201729008814, 82563400820481, 116348378285841, 107759406184171, 77327275394482, 106713991255001, 110301614683999 } },
+        { "cute sit", 115262191824432, 115262191824432, 83633687614676, 122029335804025, 80979665819804, 98012061791076, 99503507671879, 139811880233736, 127869021418278, shop = { 118167050072619, 113254670339077, 99664258493491, 124327113511763, 112149520105094, 125102831404256, 110542674051174 } },
+        { "joyful", 134833459307654, 134833459307654, 125245850476471, 79578044953763, 127388879475111, 108040677200379, 95151439435699, 133187862209477, 108932447473312, shop = { 139313407695532, 79320869574382, 131117498790057, 131930671650999, 126095360657826, 96747830207189, 115993266440776 } },
+        { "r6 survivor", 71280785180715, 82646507334095, 100258502351639, 94027322797812, 77942222245322, 120814603821685, 120008857480878, 129357462596876, 120615177548920, shop = { 127283838990258, 132471521372294, 107615688046955, 137934973717401, 138445851536606, 111862482779638, 79575948465396 } },
+        { "fairy", 117086336235203, 126081566479327, 104155388409994, 85214521829644, 101319668376661, 92601441790709, 78205337706161, 81730236977194, 129566463958031, shop = { 70694340291974, 121135476621722, 87787512377012, 124909042161301, 117829242170557, 140475232307421, 89083151597904 } },
+        { "r6 modern", 101793141637116, 125921160688941, 77528393221674, 86891955109302, 110846938084197, 82533816982803, 73058134172796, 91921965295268, 116996856605537, shop = { 124988819613327, 99901926147031, 129580654694779, 116343198036897, 99928806802401, 110907985002120, 104406060298008 } },
+        { "anime girl", 100377807632073, 105586685075125, 93828368820377, 75442382813780, 73324941504105, 89766836536131, 135186520846995, 118113777434800, 109390528872010, shop = { 118460778792477, 92063337157472, 86578079037041, 131413728351657, 130983280832971, 98643530987165, 78183721668320 } },
+        { "sleepy zombie", 86480251359194, 86480251359194, 129767194333946, 72050477908546, 80176655854953, 96190263234418, 100853596755700, 81301932844591, 80033525345010, shop = { 107449839532520, 104584436783768, 86816538631152, 87268353516404, 92739431698158, 132818206237851, 119892349337465 } },
+        { "swordsman", 75275070779061, 76822069490432, 119363166663846, 108884751408994, 114408948572123, 119463765803442, 106540921729382, 122151480009235, 112427170428500, shop = { 94592212795048, 112472072663118, 111518283525040, 134760817926751, 73916168921479, 140192747449146, 101628587972724 } },
+        { "korblox", 73818392067500, 125317157975000, 102760076615125, 71367329967940, 117632150266751, 119724581997660, 98867351547425, 130173724925468, 84341116116900, shop = { 96668730060111, 87958459715797, 115448742289675, 90348684874438, 137429619170103, 133693211721131, 99387492322287 } },
+        { "glitch", 118195246541519, 118195246541519, 70532084598346, 133291236719695, 87784517289295, 99974229390885, 88817521039352, 70788156947773, 124314548544388, shop = { 128190163643941, 121934531969232, 108245427497486, 115414916728373, 90839362430731, 95898854434873, 107245650589762 } },
+        { "tsundere", 125412247640432, 73863111554008, 138264960882007, 81491380235469, 76863699885193, 123549161014254, 78408655256405, 102383503166361, 79016968431902, shop = { 108526601061721, 76151663022671, 94236133353214, 83923174202568, 81953883148936, 73379865259884, 114875140433256 } },
+        { "emo aura", 94863578638953, 94863578638953, 116960177386260, 96914887481017, 102726115142727, 89711428523939, 133421423620600, 113323629989256, 124934251857705, shop = { 91102198537347, 77210591876650, 95117093930538, 123882301747791, 95685828345272, 131813760681065, 127580418054168 } },
+        { "vibing", 93532456075003, 71875154033693, 136334389067738, 101599997089392, 71959485120414, 89306083810999, 87115292517162, 140029146515627, 124905755350577, shop = { 78358136553727, 89671418002934, 95160187466407, 121746049115978, 133326424619130, 137813014236039, 83722924052224 } },
+        { "secret agent", 90920017167930, 90920017167930, 122439328945106, 90462353358125, 131672978701545, 90050677242216, 103709361109080, 114107506033488, 115288905141929, shop = { 104724130283444, 86044573374946, 102469518998022, 90413927505422, 120149490597139, 78168066364210, 92218190346839 } },
+        { "dizzy", 132806359718468, 103572794348956, 110106034100313, 138305342272849, 108564434408211, 93550710314258, 138967706335414, 120870384477970, 106771870638345, shop = { 81054479341998, 105873418863090, 78281355074909, 121811306911133, 97259493650901, 117513930450845, 137255148783720 } },
+        { "nonchalant", 98485460652889, 133778657817563, 78999489338983, 121063851088879, 131467045077224, 103588829648163, 135694727101792, 82965045568101, 74346787147495, shop = { 125611743000994, 88865794201668, 118450647827858, 107221788639672, 96444605185114, 119095716889455, 107123120166007 } },
+        { "realistic", 128667162266929, 124366149420254, 71715888050370, 125200286119976, 77118344739408, 112352635949570, 129665683058922, 102157093300185, 112656229060978, shop = { 139525865069063, 130062168996362, 88683402647046, 90526784917601, 83944244201171, 94323572155517, 114822686413694 } },
+        { "spider hero", 87722152938224, 121619775156126, 119802088850397, 97619860065816, 100489525375356, 107399238368839, 98539846382858, 84071038652577, 134596146214715, shop = { 89415990707521, 94788684136734, 74735559532482, 122116140777779, 91804560705435, 81017611230610, 98498958085614 } },
+        { "ghoul", 137943975473724, 78462389459527, 85228462533261, 138192130075569, 85032132059814, 138737297107273, 132606394890009, 83141635426664, 72202151487393, shop = { 116022874958585, 112734296077543, 80620104261118, 71865240269363, 130029645154775, 133899475603776, 76989014478397 } },
+        { "r6 classic", 94166452341856, 94166452341856, 117695128103872, 110721574762074, 124384575411732, 124343044723062, 81200656715197, 116006787940544, 77282314957357, shop = { 81418689285592, 136312347048580, 75362328318455, 78528539300829, 74692454929935, 92902598283305, 107510976901968 } },
+        { "r6 think", 77943023928454, 71374122142959, 110376969855395, 130316627494431, 86602718468982, 138285798677131, 99778737832990, 100764544474061, 128066363334013, shop = { 93952528577974, 70841708593861, 93811344606236, 79534551779955, 99559196758012, 114158755065309, 137273817835971 } },
+        { "gyaru", 112092901654776, 100355898283427, 139794248592398, 97066471177455, 134762007520750, 101394281051963, 126771966159095, 100392733476571, 106458280843934, shop = { 134475730682161, 76990605488118, 87497678199524, 77117607881594, 81891537510998, 102628481691065, 93285939059101 } },
+        { "chill boy", 106185312673337, 106185312673337, 89374309350091, 117411622009281, 114137798854281, 113640874103441, 76592360126232, 82412898672679, 117648189628888, shop = { 125935884379030, 140668178711040, 90121153486837, 121044668035612, 74464049474878, 107026478538282, 79638430446468 } },
+        { "flying aura", 102324346108249, 116165801315562, 127849587655543, 93953168479026, 74620313439473, 103840985932336, 103818782308217, 91361899741303, 99018186741524, shop = { 92930058986667, 101026325251832, 132303258335826, 91252889953188, 74308699327957, 108889451290135, 73989458214808 } },
+        { "animatronic", 97650029202269, 97650029202269, 71514490374486, 96833751762678, 135710632447570, 120258967697341, 124589942537101, 115067548488464, 123458841041158, shop = { 134168450460030, 90846537286775, 103651923804354, 93439028227818, 90773108715760, 91870702348480, 101544755943444 } },
+        { "sans", 100882509347535, 91775014506081, 106932383325706, 135169158481655, 81687708257710, 78209645550238, 110951440254500, 85898217404527, 140389148673061, shop = { 133278416896063, 92706100850185, 89136705428977, 111618306974792, 75168138059254, 70913664505920, 116495170219410 } },
+        { "retro 2010", 117020822828785, 117020822828785, 119745149199557, 102076347465949, 108800605300757, 112873882789117, 115660890387556, 104311371122365, 136322696283152, shop = { 129749410696991, 126167863102982, 84245697389145, 96428781605971, 102026332503955, 85473106449902, 125766793339975 } },
     }
     local STATES = { idle = { 2, 3 }, walk = { 4 }, run = { 5 }, jump = { 6 }, climb = { 7 }, fall = { 8 }, swim = { 9 }, swimidle = { 10 } }
     local PARTS = {
@@ -7194,64 +7194,9 @@ function Cx.BuildAnims()
     local ORDER = { "all", "walk", "run", "fall", "jump", "swim", "climb", "idle" }
     local byName = {}
     for _, p in ipairs(PACKS) do byName[p[1]] = p end
-    local ITEM = { walk = 1, run = 2, fall = 3, jump = 4, swim = 5, swimidle = 5, climb = 6, idle = 7 }
-    local known, knownDirty = ReadJSON("packids.json", nil), false
-    if type(known) ~= "table" then known = {} end
-    local function Inside(item, state) -- the two animations in a shop item, nil if it can't be read
-        local key = tostring(item)
-        if known[key] then return known[key] end
-        local found = {}
-        local function Look(o)
-            if not o:IsA("Animation") then return end
-            local id = tonumber(o.AnimationId:match("(%d+)%D*$"))
-            if id and id > 0 then table.insert(found, { id = id, home = o.Parent and o.Parent.Name:lower() or "", name = o.Name }) end
-        end
-        pcall(function()
-            for _, o in ipairs(game:GetObjects("rbxassetid://" .. key)) do
-                Look(o)
-                for _, d in ipairs(o:GetDescendants()) do Look(d) end
-                o:Destroy()
-            end
-        end)
-        if #found == 0 then -- executors without GetObjects: Roblox dresses a dummy with it
-            pcall(function()
-                local move = state == "swimidle" and "swim" or state
-                local d = Instance.new("HumanoidDescription")
-                d[move:sub(1, 1):upper() .. move:sub(2) .. "Animation"] = item
-                local dummy = Players:CreateHumanoidModelFromDescription(d, Enum.HumanoidRigType.R15)
-                for _, home in ipairs(move == "swim" and { "swim", "swimidle" } or { move }) do
-                    local folder = dummy.Animate:FindFirstChild(home)
-                    for _, a in ipairs(folder and folder:GetChildren() or {}) do Look(a) end
-                end
-                dummy:Destroy()
-            end)
-        end
-        if #found == 0 then return nil end
-        table.sort(found, function(a, b)
-            if a.home ~= b.home then return a.home < b.home end
-            return a.name < b.name
-        end)
-        local second = found[2] or found[1]
-        for _, f in ipairs(found) do
-            if f.home == "swimidle" then second = f break end
-        end
-        known[key] = { found[1].id, second.id }
-        if not knownDirty then
-            knownDirty = true
-            task.delay(2, function()
-                knownDirty = false
-                WriteJSON("packids.json", known)
-            end)
-        end
-        return known[key]
-    end
-    local function IdOf(pack, state, i) -- nil: a shop item that isn't looked up yet
-        if not pack.shop then
-            local columns = STATES[state]
-            return "rbxassetid://" .. pack[columns[math.min(i, #columns)]]
-        end
-        local ids = known[tostring(pack.shop[ITEM[state]])]
-        return ids and "rbxassetid://" .. ids[(state == "swimidle" or state == "idle" and i > 1) and 2 or 1] or nil
+    local function IdOf(pack, state, i)
+        local columns = STATES[state]
+        return "rbxassetid://" .. pack[columns[math.min(i, #columns)]]
     end
 
     local pick = {} -- [state] = pack name
@@ -7306,25 +7251,6 @@ function Cx.BuildAnims()
             repeat task.wait(0.3) until not Current() or not hum.Sit
             if not Current() then return end
         end
-        local left, missing = 0, false -- look up what isn't known yet, all at the same time
-        for state, name in pairs(pick) do
-            local pack = byName[name]
-            if pack and pack.shop and state ~= "swimidle" and not IdOf(pack, state, 1) then
-                left += 1
-                task.spawn(function()
-                    if not Inside(pack.shop[ITEM[state]], state) then missing = true end
-                    left -= 1
-                end)
-            end
-        end
-        if left > 0 then
-            if tell then Notify("loading the animation") end
-            local stop = os.clock() + 12
-            while left > 0 and os.clock() < stop do task.wait(0.05) end
-            if left > 0 then missing = true end
-            if not Current() or script.Disabled then return end
-        end
-        if missing and tell then Notify("part of it didn't load") end
         local list = {}
         for state in pairs(STATES) do
             local folder = script:FindFirstChild(state)
@@ -7448,16 +7374,17 @@ function Cx.BuildAnims()
         end
         return true
     end
+    local function MarkOne(t)
+        local on = Chosen(t.name)
+        t.frame.BackgroundColor3 = on and C.Ink3 or C.Ink2
+        t.stroke.Thickness = on and 3 or 0
+        t.on.Visible = on
+    end
     local function Mark()
         for name, c in pairs(chips) do
             TileColor(c, name == part and C.Hot or C.White, name == part and C.White or C.Ink)
         end
-        for _, t in ipairs(tiles) do
-            local on = Chosen(t.name)
-            t.frame.BackgroundColor3 = on and C.Ink3 or C.Ink2
-            t.stroke.Thickness = on and 3 or 0
-            t.on.Visible = on
-        end
+        for _, t in pairs(tiles) do MarkOne(t) end
     end
     local function OwnId(state) -- what your avatar came with
         local script = Player.Character and Player.Character:FindFirstChild("Animate")
@@ -7469,11 +7396,6 @@ function Cx.BuildAnims()
         local id = first and (normal[first] or first.AnimationId)
         return id ~= "" and id or nil
     end
-    local function Seen(t)
-        local y, top = t.frame.AbsolutePosition.Y, scroll.AbsolutePosition.Y
-        return y + t.frame.AbsoluteSize.Y > top and y < top + scroll.AbsoluteSize.Y
-    end
-
     -- a stage = one dancer in a little window. The tiles with a picture share one; the few styles
     -- Roblox has no picture of keep their own, standing still in the middle of the move.
     local shared, stages = nil, {}
@@ -7515,16 +7437,6 @@ function Cx.BuildAnims()
     end
     local function Play(t)
         local stage = t.stage
-        local pack = t.name and byName[t.name]
-        if not t.want and pack and pack.shop then -- its first time: look it up, the picture stays meanwhile
-            local move = t.move
-            task.wait(0.15) -- not for tiles the mouse only passes over
-            if not t.hot or t.move ~= move then return end
-            Inside(pack.shop[ITEM[move]], move)
-            if t.move ~= move then return end
-            t.want = IdOf(pack, move, 1)
-            if not t.hot then return end
-        end
         if not t.pic then
             stage = stage or NewStage(t.frame)
             t.stage = stage
@@ -7559,6 +7471,7 @@ function Cx.BuildAnims()
         stage.track, stage.start, stage.due = track, os.clock(), 0
     end
     local function Leave(t)
+        if t.hot then Tween(t.pop, Quick, { Scale = 1 }) end
         t.hot = false
         if t.pic and shared and shared.owner == t then
             Clear(shared)
@@ -7599,8 +7512,8 @@ function Cx.BuildAnims()
         task.spawn(function()
             while Alive and CurrentTab == "animation" do
                 local todo
-                for _, t in ipairs(tiles) do
-                    if not t.pic and t.have ~= t.want and Seen(t) then todo = t break end
+                for _, t in pairs(tiles) do
+                    if not t.pic and t.have ~= t.want and t.frame.Parent then todo = t break end
                 end
                 if not todo then break end
                 todo.have = todo.want
@@ -7610,18 +7523,50 @@ function Cx.BuildAnims()
             filling = false
         end)
     end
-    local function Want() -- which move every tile should show
-        local move = part == "all" and "run" or part
-        for _, t in ipairs(tiles) do
-            local pack = t.name and byName[t.name]
-            t.move = move
-            if pack then t.want = IdOf(pack, move, 1) else t.want = OwnId(move) end
-            if t.pic and t.name then
-                t.pic.Image = "rbxthumb://type=Asset&id=" .. (pack.shop or PICS[t.name])[table.find(ORDER, move) - 1] .. "&w=150&h=150"
-            elseif not t.pic and t.have ~= t.want then
-                t.status.Text = "LOADING"
-            end
+    -- While the list moves nothing is downloaded and nothing dances: a picture that wasn't shown before
+    -- waits until the list stands still.
+    local V = { scrolled = 0, seen = {}, count = #PACKS + 1 }
+    V.spacer = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(1, 1), Parent = scroll }) -- marks the top
+    local function Picture(t, now)
+        if not t.pic or t.shown == t.url then return end
+        if now or V.seen[t.url] then
+            V.seen[t.url] = true
+            t.shown = t.url
+            t.pic.Image = t.url
+        elseif t.shown then
+            t.shown = nil
+            t.pic.Image = ""
         end
+    end
+    local function WantOne(t) -- which move this tile should show
+        local move = part == "all" and "run" or part
+        local pack = t.name and byName[t.name]
+        t.move = move
+        if pack then t.want = IdOf(pack, move, 1) else t.want = OwnId(move) end
+        if not t.pic then
+            if t.have ~= t.want then t.status.Text = "LOADING" end
+        elseif t.name then
+            t.url = "rbxthumb://type=Asset&id=" .. (pack.shop or PICS[t.name])[table.find(ORDER, move) - 1] .. "&w=150&h=150"
+        else
+            t.url = "rbxthumb://type=Avatar&id=" .. Player.UserId .. "&w=352&h=352"
+        end
+    end
+    local function Want()
+        for _, t in pairs(tiles) do
+            WantOne(t)
+            if t.frame.Parent then Picture(t, true) end
+        end
+    end
+    -- the mouse has rested on a tile and the list stands still: now it may dance
+    local function Rest()
+        local t = V.hover
+        if not t or t.hot or not t.frame.Parent or CurrentTab ~= "animation" or os.clock() - V.scrolled < 0.15 then return end
+        for _, other in pairs(tiles) do
+            if other.hot then Leave(other) end
+        end
+        t.hot = true
+        Tween(t.pop, Quick, { Scale = 1.04 })
+        if t.pic then Play(t) elseif t.stage then t.stage.start = os.clock() end
     end
 
     local function AddTile(i, name)
@@ -7651,7 +7596,6 @@ function Cx.BuildAnims()
         }, F.Bold)
         if not name or PICS[name] or byName[name].shop then
             t.pic = New("ImageLabel", {
-                Image = name and "" or "rbxthumb://type=Avatar&id=" .. Player.UserId .. "&w=352&h=352",
                 BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, AnchorPoint = Vector2.new(0.5, 0),
                 Size = UDim2.new(1, -16, 1, -34), Position = UDim2.new(0.5, 0, 0, 5), ZIndex = 2, Parent = t.frame,
             })
@@ -7665,17 +7609,18 @@ function Cx.BuildAnims()
             Text = "ON", TextColor3 = C.White, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Center,
             Size = UDim2.fromScale(1, 1), ZIndex = 5, Parent = t.on,
         }, F.Display)
+        WantOne(t)
+        MarkOne(t)
         t.frame.MouseEnter:Connect(function()
-            for _, other in ipairs(tiles) do
-                if other.hot and other ~= t then Leave(other) end
-            end
-            t.hot = true
-            Tween(t.pop, Quick, { Scale = 1.04 })
-            if t.pic then Play(t) elseif t.stage then t.stage.start = os.clock() end
+            V.hover = t
+            if os.clock() - V.scrolled < 0.15 then return end -- only passing by; Settle looks again
+            task.delay(0.15, function()
+                if V.hover == t then Rest() end
+            end)
         end)
         t.frame.MouseLeave:Connect(function()
+            if V.hover == t then V.hover = nil end
             Leave(t)
-            Tween(t.pop, Quick, { Scale = 1 })
         end)
         t.frame.MouseButton1Click:Connect(function()
             t.pop.Scale = 0.9
@@ -7688,6 +7633,56 @@ function Cx.BuildAnims()
             Use(true)
         end)
         tiles[i] = t
+        return t
+    end
+
+    -- Only the rows you can see (plus one above and below) are in the list; the others are made when
+    -- you get there, and taken out again when you pass.
+    local function Refresh()
+        if CurrentTab ~= "animation" then return end
+        local scale, rowH = math.max(FitScale.Scale, 0.01), TILE_H + 6
+        local top = math.max((scroll.AbsolutePosition.Y - V.spacer.AbsolutePosition.Y) / scale, 0)
+        local first = math.max(math.floor(top / rowH) - 1, 0) * COLS + 1
+        local last = math.min(V.count, (math.floor((top + scroll.AbsoluteSize.Y / scale) / rowH) + 2) * COLS)
+        local still, made = os.clock() - V.scrolled >= 0.15, 0
+        for i, t in pairs(tiles) do
+            if (i < first or i > last) and t.frame.Parent then
+                if V.hover == t then V.hover = nil end
+                Leave(t)
+                t.frame.Parent = nil
+            end
+        end
+        for i = first, last do
+            local t = tiles[i]
+            if not t then
+                if made >= 6 then -- the rest on the next frame
+                    if not V.more then
+                        V.more = true
+                        task.delay(0, function()
+                            V.more = false
+                            Refresh()
+                        end)
+                    end
+                    break
+                end
+                made += 1
+                t = AddTile(i, i > 1 and PACKS[i - 1][1] or nil)
+            end
+            if not t.frame.Parent then t.frame.Parent = scroll end
+            Picture(t, still)
+        end
+        if still then Fill() end
+    end
+    -- once per scroll, when the list has stood still for a moment
+    local function Settle()
+        if V.settling then return end
+        V.settling = true
+        task.spawn(function()
+            repeat task.wait(0.05) until os.clock() - V.scrolled >= 0.15
+            V.settling = false
+            Refresh()
+            Rest()
+        end)
     end
 
     for i, name in ipairs(ORDER) do
@@ -7702,30 +7697,29 @@ function Cx.BuildAnims()
         end)
         chips[name] = c
     end
-    scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(Fill)
-    scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(Fill)
+    scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function() -- at most every 0.03 s
+        V.scrolled = os.clock()
+        if shared and shared.owner then Leave(shared.owner) end
+        Settle()
+        if V.busy then return end
+        V.busy = true
+        task.delay(0.03, function()
+            V.busy = false
+            Refresh()
+        end)
+    end)
+    scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() task.defer(Refresh) end)
     OnTabOpen["animation"] = function()
-        if #tiles == 0 then
-            AddTile(1, nil)
-            for i, p in ipairs(PACKS) do
-                AddTile(i + 1, p[1])
-                if i % 11 == 0 then -- a few rows per frame
-                    Want()
-                    Mark()
-                    task.wait()
-                    if not Alive then return end
-                end
-            end
-        end
         Want()
         Mark()
         local _, _, hum = GetParts()
         if hum and hum.RigType ~= Enum.HumanoidRigType.R15 then Notify("needs an r15 body") end
         task.wait() -- the page needs one frame to get its size
-        Fill()
+        Refresh()
     end
     OnTabClose["animation"] = function()
-        for _, t in ipairs(tiles) do
+        V.hover = nil
+        for _, t in pairs(tiles) do
             if t.hot then Leave(t) end
         end
     end
