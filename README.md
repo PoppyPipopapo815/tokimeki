@@ -85,6 +85,7 @@ Only you see the shaders.
 | **Loader color** | Pink, red, orange, green, teal, blue, purple or mono. The logo changes too |
 | **Sky floor** | Places a floor under your feet, anywhere |
 | **FPS saver** | Fewer effects for a smoother game |
+| **Light effects** | A simpler sky and shaders for slow devices. Turns on by itself when your FPS stays low |
 | **Clear weather** | Takes rain and snow away and brings back bright, sunny light, on your screen only. Also gives more FPS |
 | **Server hop and rejoin** | Pick another server from a list, or rejoin the one you're in |
 

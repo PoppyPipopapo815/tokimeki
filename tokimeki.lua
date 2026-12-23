@@ -54,6 +54,7 @@ local S = {
     VoidSafe = false,    -- don't die when you fall off the map
     Shaders = false,
     SlowWalk = false,    -- the walk key works (tap or hold it to walk instead of run)
+    LiteFx = false,      -- a lighter moving sky, for slow devices (goes on by itself when the FPS is low)
     SkyMove = true,      -- clouds float by, stars twinkle, petals fall
     RespawnHere = false, -- after a death: checkpoint if you saved one, else the game's spawn
 }
@@ -61,7 +62,7 @@ local S = {
 -- Fly, walk speed, checkpoint and the other extra tools keep their state and
 -- functions in this one table: Luau allows only 200 locals in the main chunk.
 local Cx = {
-    version = "1.5", build = 63,
+    version = "1.5", build = 65,
     defaultFallY = workspace.FallenPartsDestroyHeight, -- read before void protection changes it
     flying = false,
     flySpeed = 50,
@@ -78,6 +79,28 @@ function Cx.Part(fn) fn() end
 
 -- adds up the time our own every-frame code takes; HOME shows it as "script load"
 Cx.spent = 0
+Cx.lite = 0 -- 0 = every effect, 1 = light effects, 2 = the sky also stands still
+-- Goes through everything inside a place, at most 3 ms per frame. GetDescendants lists a whole map in
+-- one go, which a slow phone feels as a hitch. each(o) may return false to stop.
+function Cx.Walk(place, each)
+    local stack, n = place:GetChildren(), 0
+    n = #stack
+    local stop = os.clock() + 0.003
+    while n > 0 do
+        local o = stack[n]
+        stack[n] = nil
+        n -= 1
+        for _, c in ipairs(o:GetChildren()) do
+            n += 1
+            stack[n] = c
+        end
+        if each(o) == false then return end
+        if os.clock() > stop then
+            task.wait()
+            stop = os.clock() + 0.003
+        end
+    end
+end
 function Cx.Timed(fn)
     return function(...)
         local t0 = os.clock()
@@ -875,7 +898,7 @@ Cx.cards[4] = Body
 if A.petal ~= "" then
     task.spawn(function()
         while Alive and Main.Parent do
-            if Holder.Visible then
+            if Holder.Visible and Cx.lite == 0 then
                 local size = math.random(10, 18)
                 local petal = New("ImageLabel", {
                     Image = A.petal,
@@ -1373,7 +1396,7 @@ end
 -- Every switch and number you set is kept in settings.json and put back the next time you run this.
 -- Not kept on purpose: fly, free cam and the hit log. (Anti-afk, extra protection, shaders, colors
 -- and animations have files of their own.)
-Cx.KEEP = { "Shield", "AntiFling", "TpTool", "FpsSaver", "NoWeather", "SlowWalk" }
+Cx.KEEP = { "Shield", "AntiFling", "TpTool", "FpsSaver", "NoWeather", "SlowWalk", "LiteFx" }
 Cx.onToggle = {}
 Cx.numberRows = {}
 Cx.numbers = {}
@@ -1749,22 +1772,59 @@ end
 local function ScanThreats()
     Cx.scanId = (Cx.scanId or 0) + 1
     local my = Cx.scanId
-    local sliceEnd = os.clock() + 0.003
-    for _, d in ipairs(workspace:GetDescendants()) do
+    Cx.Walk(workspace, function(d)
+        if my ~= Cx.scanId then return false end
         if d:IsA("BasePart") then
             if IsThreat(d) then Ghost(d) elseif Cx.IsDamagePart(d) then Cx.NoTouch(d) end
         end
-        if os.clock() > sliceEnd then -- at most 3 ms of each frame, so big maps don't freeze
-            task.wait()
-            if my ~= Cx.scanId then return end
-            sliceEnd = os.clock() + 0.003
-        end
-    end
+    end)
 end
 
--- a body's parts, listed once and reused. The list is rebuilt when something is
--- added to the body (a tool, an accessory) and about twice a second anyway.
-Cx.bodies = Cx.Keep(function(_, e) e.conn:Disconnect() end)
+-- a body's parts, listed once and reused. The list is rebuilt when something that counts is
+-- added to the body (a tool, an accessory, a joint), and every 2 seconds or so anyway.
+function Cx.DropBody(e)
+    e.conn:Disconnect()
+    for _, conns in pairs(e.watch or {}) do
+        for _, c in ipairs(conns) do c:Disconnect() end
+    end
+    e.watch = nil
+end
+Cx.bodies = Cx.Keep(function(_, e) Cx.DropBody(e) end)
+-- Your own body: true when a part got anchored or a joint was changed since the last time (or a quarter
+-- of a second went by). Roblox says so by itself, so nothing has to be read again on every frame.
+function Cx.BodyChanged(e)
+    local now = os.clock()
+    if e.watched ~= e.parts then -- a new list: listen to what's new in it
+        e.watched = e.parts
+        e.dirty = true
+        local old, watch = e.watch or {}, {}
+        local function Dirty() e.dirty = true end
+        local function Listen(o, a, b)
+            local conns = old[o]
+            old[o] = nil
+            if not conns then
+                conns = { o:GetPropertyChangedSignal(a):Connect(Dirty) }
+                if b then conns[2] = o:GetPropertyChangedSignal(b):Connect(Dirty) end
+            end
+            watch[o] = conns
+        end
+        for _, d in ipairs(e.parts) do Listen(d, "Anchored") end
+        for _, d in ipairs(e.others) do
+            if d:IsA("AnimationConstraint") then
+                Listen(d, "Enabled", "IsKinematic")
+            elseif d:IsA("Motor6D") or d:IsA("BallSocketConstraint") then
+                Listen(d, "Enabled")
+            end
+        end
+        for _, conns in pairs(old) do -- no longer part of you
+            for _, c in ipairs(conns) do c:Disconnect() end
+        end
+        e.watch = watch
+    end
+    if not e.dirty and now < (e.lookAt or 0) then return false end
+    e.dirty, e.lookAt = false, now + 0.25
+    return true
+end
 function Cx.Body(char)
     local e = Cx.bodies[char]
     local now = os.clock()
@@ -1772,9 +1832,14 @@ function Cx.Body(char)
     if not e then
         e = {}
         Cx.bodies[char] = e
-        e.conn = char.ChildAdded:Connect(function() e.at = 0 end)
+        e.conn = char.DescendantAdded:Connect(function(d)
+            if d:IsA("BasePart") or d:IsA("JointInstance") or d:IsA("Constraint") or d:IsA("Decal") or MoverClasses[d.ClassName] then
+                e.at = math.min(e.at, e.made + 0.05) -- a tool brings many at once: one new list for all
+            end
+        end)
     end
-    e.at = now + 0.5 + math.random() * 0.2 -- spread out, so not every body lands on one frame
+    e.made = now
+    e.at = now + 2 + math.random() -- spread out, so not every body lands on one frame
     e.parts, e.others, e.decals, e.legs = {}, {}, {}, {}
     for _, d in ipairs(char:GetDescendants()) do
         if d:IsA("BasePart") then
@@ -2930,15 +2995,21 @@ end)
 ------------------------------------------------------------
 -- Emotes
 ------------------------------------------------------------
-local EmoteList = ReadJSON("emotes.json", {})
-if #EmoteList == 0 then -- first run on a new PC: get the emote list from our GitHub repo
+-- emotes2.json: id, name and the animation inside (anim). Opening an emote in the game to find its
+-- animation stops everything for almost half a second, so that was done once, beforehand.
+local EmoteList = ReadJSON("emotes2.json", {})
+if #EmoteList == 0 then -- the first time: get the emote list from our GitHub repo
     pcall(function()
-        EmoteList = HttpService:JSONDecode(Cx.Get(Cx.repo .. "emotes.json"))
-        WriteJSON("emotes.json", EmoteList)
+        EmoteList = HttpService:JSONDecode(Cx.Get(Cx.repo .. "emotes2.json"))
+        WriteJSON("emotes2.json", EmoteList)
     end)
+    if #EmoteList == 0 then EmoteList = ReadJSON("emotes.json", {}) end
 end
 local Favs = ReadJSON("favorites.json", {})
 local AnimCache = ReadJSON("animcache.json", {})
+for _, e in ipairs(EmoteList) do
+    if e.anim then AnimCache[tostring(e.id)] = "rbxassetid://" .. e.anim end
+end
 local cacheDirty = false
 
 local function SaveCacheSoon()
@@ -4440,7 +4511,7 @@ function Cx.BuildShaders()
             fixed = {
                 { pic = "moon", az = 4, el = 34, wide = 30, sway = 4, bob = 0.5, pace = 0.4 },
             } },
-        { name = "aurora", file = "sky5_", six = true, space = true, up = rgb(8, 16, 40), low = rgb(24, 84, 86), clock = 14, dim = 0.3, out = rgb(74, 128, 122),
+        { name = "aurora", six = true, space = true, up = rgb(8, 16, 40), low = rgb(24, 84, 86), clock = 14, dim = 0.3, out = rgb(74, 128, 122),
             amb = rgb(30, 58, 58), top = rgb(0, 50, 34), haze = rgb(30, 92, 90), look = { contrast = 0.05, bloom = 0.3 },
             curtains = { { 1, 190, 34 }, { 2, 120, 34 }, { 3, 20, 34 }, { 1, 285, 34 } },
             air = { "snow", "glow" }, glow = rgb(170, 255, 226), stars = rgb(210, 255, 240), count = 50, shots = rgb(200, 255, 236) },
@@ -4470,18 +4541,26 @@ function Cx.BuildShaders()
 
     local Apply
     -- a sky picture is used straight from its file, without reading it first: that's what made
-    -- skies slow. A changed picture needs a new file name (sky4_ -> sky5_)
+    -- skies slow. A changed picture needs a new file name (sky6_ -> sky7_).
+    -- Downloading and saving stops the game for a moment, longer for bigger files (600 KB: a quarter
+    -- second). So the skies are small jpg files, and only one picture is saved per frame.
+    local saved = 0 -- when the last one was saved
     local function SkyPicture(name)
         local path = DIR .. "/" .. name
         if not isfile(path) then
             Cx.Folder(DIR)
-            local png = Cx.Get(Cx.repo .. name)
-            assert(png:sub(2, 4) == "PNG", "download failed")
-            writefile(path, png)
+            local data = Cx.Get(Cx.repo .. name)
+            assert(data:sub(2, 4) == "PNG" or data:sub(1, 3) == "\255\216\255", "download failed")
+            repeat task.wait() until os.clock() - saved > 0.03
+            saved = os.clock()
+            writefile(path, data)
+            saved = os.clock()
+            task.wait()
         end
         return getcustomasset(path)
     end
-    local function LoadSky(sky) -- the first time you point at or pick a sky
+    local LoadSky
+    function LoadSky(sky) -- the first time you point at or pick a sky
         if sky.loading then return end
         sky.loading = true
         task.spawn(function()
@@ -4494,8 +4573,9 @@ function Cx.BuildShaders()
                 if got[part] == nil then
                     got[part] = false
                     left += 1
-                    task.spawn(function() -- all at once
-                        local name = (sky.file or "sky4_") .. sky.name .. "_" .. part .. ".png"
+                    task.delay(left * 0.06, function() -- shortly after each other
+                        local name = sky.name .. "_" .. part
+                        name = sky.png and (sky.png .. name .. ".png") or ("sky6_" .. name .. ".jpg")
                         local ok, url = pcall(SkyPicture, name)
                         if ok and url then got[part] = url else warn("[TokiMeki] " .. name .. ": " .. tostring(url)) end
                         left -= 1
@@ -4514,11 +4594,12 @@ function Cx.BuildShaders()
                 table.insert(ids, url)
             end
             -- swap it in once it's ready, so there's no empty sky in between
-            local ready = false
+            local ready, bad = false, false
             task.spawn(function()
                 pcall(function()
                     game:GetService("ContentProvider"):PreloadAsync(ids, function(id, status)
                         if status ~= Enum.AssetFetchStatus.Success then
+                            bad = true
                             warn("[TokiMeki] " .. sky.name .. " sky: " .. tostring(status) .. " " .. tostring(id))
                         end
                     end)
@@ -4539,6 +4620,11 @@ function Cx.BuildShaders()
                 Cx.skyTook[sky.name] = math.floor((os.clock() - t0) * 10) / 10
                 WriteJSON("skyload.json", Cx.skyTook)
             end)
+            if bad and not sky.png then -- no jpg here: the same sky as png
+                sky.png, sky.loading = sky.name == "aurora" and "sky5_" or "sky4_", false
+                LoadSky(sky)
+                return
+            end
             sky.face = face
             if S.Shaders and SKIES[FX.sky] == sky then Apply() end
         end)
@@ -4568,8 +4654,11 @@ function Cx.BuildShaders()
         return Vector3.new(math.sin(az) * math.cos(el), math.sin(el), math.cos(az) * math.cos(el))
     end
     local function StartMove(sky)
-        local m = { name = sky.name, parts = {} }
+        local m = { name = sky.name, parts = {}, lite = Cx.lite }
         move = m
+        -- light: fewer pictures, and clouds keep one shape (six shapes each is most of the memory)
+        local lite = Cx.lite > 0
+        local shapes = lite and 1 or 6
         local function FlatPart(size)
             local part = New("Part", {
                 Name = "CherryFx", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false,
@@ -4587,7 +4676,7 @@ function Cx.BuildShaders()
                 end
             end
             local function NeedReel(name)
-                for k = 1, 6 do Need(name .. "_" .. k) end
+                for k = 1, shapes do Need(name .. "_" .. k) end
             end
             if sky.clouds then
                 for k = 1, 3 do NeedReel("cloud_" .. sky.name .. "_" .. k) end
@@ -4625,33 +4714,53 @@ function Cx.BuildShaders()
                     Image = pic[name] or "", ImageColor3 = color, ImageTransparency = 1, BackgroundTransparency = 1,
                     Size = UDim2.fromScale(1, 1), Parent = gui,
                 })
-                return { at = at, gui = gui, img = img }
+                return { at = at, gui = gui, img = img, on = true, size = 0 }
             end
+            -- Every change to a picture makes Roblox work it out again, so nothing is written that
+            -- nobody could see: pictures outside the screen are switched off, tiny steps are left out.
+            local clear = {} -- [ImageLabel] = its transparency now
+            local function Dim(img, v)
+                local was = clear[img]
+                if was and math.abs(was - v) < 0.004 and (v < 1 or was == 1) then return end
+                clear[img] = v
+                img.ImageTransparency = v
+            end
+            local function Seen(o, on)
+                if o.on == on then return end
+                o.on = on
+                o.gui.Enabled = on
+            end
+            local edge = 1.6 -- how far from the middle of the screen its corners are (radians)
             -- a picture this wide (degrees) in that direction. Pictures always face the screen, which
             -- stretches them at its edges: this evens that out
             local eyeLook = cam.CFrame.LookVector
             local function Show(o, way, dist, wide, tall)
                 local ahead = way:Dot(eyeLook)
-                o.gui.Enabled = ahead > 0.03
-                if ahead <= 0.03 then return end
+                local on = ahead > 0.03 and math.acos(math.min(ahead, 1)) < edge + math.atan(wide * 0.71) + 0.12
+                Seen(o, on)
+                if not on then return end
                 o.at.Position = way * dist
                 local size = dist * wide * math.sqrt(ahead)
-                o.gui.Size = UDim2.fromScale(size, size * tall)
+                if math.abs(size - o.size) > size * 0.002 then
+                    o.size = size
+                    o.gui.Size = UDim2.fromScale(size, size * tall)
+                end
             end
             -- a picture in six shapes that melt into each other, round and round
             local function Reel(name, color)
                 local o = Floating(name .. "_1.png", color)
                 o.reel, o.start = { o.img }, rnd:NextNumber(0, 6)
-                for k = 2, 6 do
+                for k = 2, shapes do
                     o.reel[k] = New("ImageLabel", {
-                        Image = pic[name .. "_" .. k .. ".png"] or "", ImageColor3 = color, ImageTransparency = 1,
+                        Image = pic[name .. "_" .. k .. ".png"] or "", ImageColor3 = color, ImageTransparency = 1, Visible = false,
                         BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = o.gui,
                     })
                 end
                 return o
             end
             local function Play(o, at, seen, solid)
-                if not o.gui.Enabled then return end
+                if not o.on then return end
+                if shapes == 1 then Dim(o.img, 1 - seen) return end
                 at = (at + o.start) % 6
                 local this = math.floor(at) + 1
                 local after, q = this % 6 + 1, at % 1
@@ -4659,14 +4768,15 @@ function Cx.BuildShaders()
                     o.this = this
                     for k, img in ipairs(o.reel) do
                         img.ZIndex = k == after and 2 or 1
-                        img.ImageTransparency = 1
+                        img.Visible = k == this or k == after
+                        Dim(img, 1)
                     end
                 end
                 -- a cloud must never turn see-through: the next shape covers this one before it goes. Light just blends
                 local old = solid and math.min((1 - q) / 0.15, 1) or math.cos(q * math.pi / 2)
                 local new = solid and math.min(q / 0.85, 1) or math.sin(q * math.pi / 2)
-                o.reel[this].ImageTransparency = 1 - seen * old
-                o.reel[after].ImageTransparency = 1 - seen * new
+                Dim(o.reel[this], 1 - seen * old)
+                Dim(o.reel[after], 1 - seen * new)
             end
             local passing, twinkles, curtains, fixed, birds = {}, {}, {}, {}, {}
             -- along: where it is on its way past you, side: how far off that way is, high: overhead
@@ -4679,22 +4789,24 @@ function Cx.BuildShaders()
                 return o
             end
             if sky.clouds then
-                for k = 1, 10 do
-                    Pass("cloud_" .. sky.name .. "_" .. (k % 3 + 1), WHITE, k, 10, rnd:NextNumber(0.016, 0.024), rnd:NextNumber(1, 1.35), 0.5, nil, rnd:NextNumber(0.95, 1.6))
+                local many, thin = lite and 7 or 10, lite and 4 or 8
+                for k = 1, many do
+                    Pass("cloud_" .. sky.name .. "_" .. (k % 3 + 1), WHITE, k, many, rnd:NextNumber(0.016, 0.024), rnd:NextNumber(1, 1.35), 0.5, nil, rnd:NextNumber(0.95, 1.6))
                 end
-                for k = 1, 8 do
-                    Pass("wisp_" .. (k % 2 + 1), sky.clouds, k, 8, rnd:NextNumber(0.02, 0.028), rnd:NextNumber(0.8, 1.3), 0.375, rnd:NextNumber(0.6, 0.9), rnd:NextNumber(0.5, 1.5))
+                for k = 1, thin do
+                    Pass("wisp_" .. (k % 2 + 1), sky.clouds, k, thin, rnd:NextNumber(0.02, 0.028), rnd:NextNumber(0.8, 1.3), 0.375, rnd:NextNumber(0.6, 0.9), rnd:NextNumber(0.5, 1.5))
                 end
             end
             if sky.streams then
-                for k = 1, 4 do
-                    local o = Pass("petals_" .. (k % 2 + 1), WHITE, k, 4, rnd:NextNumber(0.07, 0.11), rnd:NextNumber(0.55, 0.9), 0.5, rnd:NextNumber(0.3, 0.75), rnd:NextNumber(0.7, 1.2))
+                for k = 1, lite and 2 or 4 do
+                    local o = Pass("petals_" .. (k % 2 + 1), WHITE, k, lite and 2 or 4, rnd:NextNumber(0.07, 0.11), rnd:NextNumber(0.55, 0.9), 0.5, rnd:NextNumber(0.3, 0.75), rnd:NextNumber(0.7, 1.2))
                     o.near, o.phase = true, k * 1.3
                 end
             end
-            for k = 1, sky.count or 0 do
+            for k = 1, math.floor((sky.count or 0) * (lite and 0.4 or 1)) do
                 local o = Floating("twinkle.png", sky.stars)
-                o.at.Position = Toward(rnd:NextNumber(0, 2 * math.pi), math.rad(rnd:NextNumber(12, 75))) * (FAR + 2500)
+                o.way = Toward(rnd:NextNumber(0, 2 * math.pi), math.rad(rnd:NextNumber(12, 75)))
+                o.at.Position = o.way * (FAR + 2500)
                 o.size = (FAR + 2500) * (k % 5 == 0 and rnd:NextNumber(0.075, 0.1) or rnd:NextNumber(0.028, 0.055))
                 o.pace, o.phase = rnd:NextNumber(0.9, 2.6), rnd:NextNumber(0, 6.28)
                 twinkles[k] = o
@@ -4718,7 +4830,7 @@ function Cx.BuildShaders()
                         local row = math.floor(k / 2)
                         o.lead, o.first = lead, k == 1
                         o.back, o.out = row * rnd:NextNumber(0.045, 0.06), (k % 2 == 0 and 1 or -1) * row * rnd:NextNumber(0.022, 0.032)
-                        o.size, o.phase = rnd:NextNumber(0.034, 0.044), rnd:NextNumber(0, 8)
+                        o.wide, o.phase = rnd:NextNumber(0.034, 0.044), rnd:NextNumber(0, 8)
                         table.insert(birds, o)
                     end
                 end
@@ -4758,23 +4870,32 @@ function Cx.BuildShaders()
                     Rate = 6, Lifetime = NumberRange.new(4, 7), Speed = NumberRange.new(0.2, 0.7), SpreadAngle = Vector2.new(180, 180),
                     Acceleration = wind * 0.1 + Vector3.new(0, 0.08, 0), Size = NumberSequence.new(0.28, 0.12), Transparency = InOut(0.25),
                 }
+                if lite then set.Rate *= 0.5 end
                 set.Parent = b.part
                 b.air = New("ParticleEmitter", set)
                 table.insert(breezes, b)
             end
 
-            local starsAt, held = 0, 0
+            local starsAt, held, half, eyeAt = 0, 0, 0, nil
+            local calm, quick = lite and 0.05 or 0.032, lite and 0.032 or 0.015 -- seconds between two drawings
             m.conn = RunService.RenderStepped:Connect(Cx.Timed(function(dt)
                 local view = workspace.CurrentCamera
                 if not view or not centre.Parent then return end
                 local now, eye = os.clock(), view.CFrame.Position
-                centre.CFrame = CFrame.new(eye)
+                -- the sky is so far away that two steps of yours don't show: moving it moves every picture on it
+                local moved = not eyeAt or (eye - eyeAt).Magnitude > 2
+                if moved then
+                    eyeAt = eye
+                    centre.CFrame = CFrame.new(eye)
+                end
                 local look = view.CFrame.LookVector
-                -- it all drifts slowly: 30 times a second is enough, except while you turn the camera
+                -- it all drifts slowly: 30 times a second is enough, a little more while you turn the camera
                 held += dt
-                local draw = held >= 0.032 or (look - eyeLook).Magnitude > 0.0005
+                local draw = held >= calm or held >= quick and (look - eyeLook).Magnitude > 0.0005
                 if draw then
                 eyeLook, dt, held = look, held, 0
+                local screen, tall = view.ViewportSize, math.tan(math.rad(view.FieldOfView / 2))
+                edge = math.atan(tall * math.sqrt(1 + (screen.X / math.max(screen.Y, 1)) ^ 2))
                 for _, o in ipairs(passing) do
                     o.along += o.speed * dt
                     if o.along > 2.6 then o.along -= 5.2 end -- gone in the distance: comes in again on the other side
@@ -4790,15 +4911,20 @@ function Cx.BuildShaders()
                     if o.reel then
                         Play(o, now / 2.2, seen, true)
                     else
-                        o.img.ImageTransparency = 1 - seen
+                        if o.on then Dim(o.img, 1 - seen) end
                     end
                 end
                 for _, o in ipairs(fixed) do
                     local d = o.d
                     local beat = math.sin(now * (d.pace or 0.3) + o.phase)
                     Show(o, Toward(math.rad(d.az), math.rad(d.el + (d.bob or 0) * beat)), FAR + 2200 + o.phase * 20, o.wide, 1)
-                    o.img.ImageTransparency = (d.dim or 0) + (d.wave or 0) * (0.5 + 0.5 * math.sin(now * (d.pace or 0.3) * 1.7 + o.phase))
-                    if d.sway then o.img.Rotation = d.sway * beat end
+                    if o.on then
+                        Dim(o.img, (d.dim or 0) + (d.wave or 0) * (0.5 + 0.5 * math.sin(now * (d.pace or 0.3) * 1.7 + o.phase)))
+                        if d.sway and math.abs(d.sway * beat - (o.turned or 99)) > 0.03 then
+                            o.turned = d.sway * beat
+                            o.img.Rotation = o.turned
+                        end
+                    end
                 end
                 for _, o in ipairs(birds) do
                     local lead = o.lead
@@ -4808,24 +4934,37 @@ function Cx.BuildShaders()
                     end
                     local spot = flat * (lead.side + o.out) + wind * (lead.along - o.back)
                         + Vector3.new(0, lead.high + 0.012 * math.sin(now * 0.8 + o.phase), 0)
-                    Show(o, spot.Unit, FAR - 300, o.size / spot.Magnitude, 0.5)
-                    local glide = math.sin(now * 0.5 + o.phase) > 0.55 -- wings still for a moment
-                    o.img.ImageRectOffset = Vector2.new(glide and 0 or math.floor(now * 9 + o.phase) % 8 * 128, 0)
-                    o.img.ImageTransparency = 1 - 0.85 * Ease(2.4, 1.6, math.abs(lead.along))
+                    Show(o, spot.Unit, FAR - 300, o.wide / spot.Magnitude, 0.5)
+                    if o.on then
+                        local glide = math.sin(now * 0.5 + o.phase) > 0.55 -- wings still for a moment
+                        local wing = glide and 0 or math.floor(now * 9 + o.phase) % 8
+                        if o.wing ~= wing then
+                            o.wing = wing
+                            o.img.ImageRectOffset = Vector2.new(wing * 128, 0)
+                        end
+                        Dim(o.img, 1 - 0.85 * Ease(2.4, 1.6, math.abs(lead.along)))
+                    end
                 end
                 for _, o in ipairs(curtains) do
                     Show(o, Toward(math.rad(o.az), math.rad(o.el)), FAR + 3000 + o.phase, 2 * math.tan(math.rad(42)), 0.75)
                     Play(o, now / 1.8, 0.8 + 0.2 * math.sin(now * o.pace + o.phase))
                 end
                 end
-                if now > starsAt then -- 30 times a second is plenty
+                if now > starsAt then -- every other star each time: 15 times a second for each
                     starsAt = now + 0.033
-                    for _, o in ipairs(twinkles) do
-                        local glow = (0.5 + 0.5 * math.sin(now * o.pace + o.phase)) ^ 2
-                        local size = o.size * (0.45 + 0.55 * glow)
-                        o.gui.Size = UDim2.fromScale(size, size)
-                        o.img.ImageTransparency = 0.85 - 0.85 * glow
-                        o.img.Rotation = 10 * math.sin(now * o.pace * 0.5 + o.phase)
+                    half = 1 - half
+                    local near = math.cos(math.min(edge + 0.2, 1.5))
+                    for k = 1 + half, #twinkles, 2 do
+                        local o = twinkles[k]
+                        local on = o.way:Dot(eyeLook) > near
+                        Seen(o, on)
+                        if on then
+                            local glow = (0.5 + 0.5 * math.sin(now * o.pace + o.phase)) ^ 2
+                            local size = o.size * (0.45 + 0.55 * glow)
+                            o.gui.Size = UDim2.fromScale(size, size)
+                            Dim(o.img, 0.85 - 0.85 * glow)
+                            o.img.Rotation = 10 * math.sin(now * o.pace * 0.5 + o.phase)
+                        end
                     end
                 end
                 local roofed
@@ -4837,7 +4976,7 @@ function Cx.BuildShaders()
                 local gust = now > gustAt
                 if gust then gustAt = now + rnd:NextNumber(7, 13) end
                 for _, b in ipairs(breezes) do
-                    b.part.CFrame = CFrame.new(eye + b.lift)
+                    if moved then b.part.CFrame = CFrame.new(eye + b.lift) end
                     if roofed ~= nil then b.air.Enabled = not roofed end
                     if gust and b.kind == "petals" and b.air.Enabled then b.air:Emit(16) end -- a gust of wind
                 end
@@ -4870,8 +5009,8 @@ function Cx.BuildShaders()
         end)
     end
     local function MoveSky(sky)
-        local want = sky and sky.name and S.SkyMove
-        if want and move.name == sky.name and move.parts[1].Parent then return end
+        local want = sky and sky.name and S.SkyMove and Cx.lite < 2
+        if want and move.name == sky.name and move.lite == Cx.lite and move.parts[1].Parent then return end
         StopMove()
         if want then StartMove(sky) end
     end
@@ -5004,11 +5143,10 @@ function Cx.BuildShaders()
         matte = on
         task.spawn(function()
             if on then
-                for i, o in ipairs(workspace:GetDescendants()) do
-                    if not matte then return end
-                    pcall(Dull, o)
-                    if i % 1500 == 0 then task.wait() end -- big maps: a little per frame
-                end
+                Cx.Walk(workspace, function(o)
+                    if not matte then return false end
+                    if o:IsA("BasePart") then pcall(Dull, o) end
+                end)
             else
                 for o, was in pairs(shiny) do pcall(function() o.Reflectance = was end) end
                 table.clear(shiny)
@@ -5141,6 +5279,10 @@ function Cx.BuildShaders()
         fx.bloom.Enabled = V.bloom * m > 0
         fx.rays.Enabled = V.sunrays * m > 0
         fx.blur.Enabled = V.blur * m > 0
+        if Cx.lite > 0 then -- these are drawn over the whole screen, hard work for a small graphics chip
+            fx.dof.Enabled, fx.blur.Enabled, fx.rays.Enabled = false, false, false
+            if Cx.lite > 1 then fx.bloom.Enabled = false end
+        end
         fx.cc.Enabled = V.brightness ~= 0 or V.contrast ~= 0 or V.saturation ~= 0 or V.warmth ~= 0
             or V.tint + V.mid + V.off > 0 or liftm ~= 0 or gammam ~= 0 or gainm ~= 0 or offm ~= 0
         local picked = not Cx.fxBypass and SKIES[FX.sky]
@@ -5723,14 +5865,11 @@ Cx.Part(function()
             for _, fx in ipairs(Lighting:GetChildren()) do
                 if fx:IsA("PostEffect") then Remember(fx, "Enabled", false) end
             end
-            local all = workspace:GetDescendants()
-            for i, o in ipairs(all) do
+            Cx.Walk(workspace, function(o)
+                if my ~= fpsTurn then return false end
                 pcall(Lighten, o)
-                if i % 400 == 0 then -- don't freeze the game on big maps
-                    task.wait()
-                    if my ~= fpsTurn then return end
-                end
-            end
+            end)
+            if my ~= fpsTurn then return end
             fpsConn = workspace.DescendantAdded:Connect(function(o)
                 if o:IsA("BasePart") and (Cx.Flooding(o.Name) or not o.Anchored and o.Size.Magnitude < 8) then return end -- rain, debris
                 pcall(Lighten, o)
@@ -5746,6 +5885,61 @@ Cx.Part(function()
     end
     ToggleRow(Pages.misc, "fps saver", "fewer effects, more fps", "FpsSaver", function(on)
         task.spawn(SetFpsSaver, on)
+    end)
+    -- LIGHT EFFECTS: the shaders with less work for the device. It also goes on by itself when the FPS stays
+    -- low, and off again when that didn't help (then something else is slow, like the game itself).
+    local byHand = false
+    local function SetLite(level)
+        if Cx.lite == level then return end
+        Cx.lite = level
+        if S.Shaders and env.CherryLoader_Shaders then pcall(env.CherryLoader_Shaders, true) end
+    end
+    ToggleRow(Pages.misc, "light effects", "simpler sky, for slow devices", "LiteFx", function(on)
+        byHand = true -- your choice counts from now on
+        SetLite(on and 1 or 0)
+    end)
+    task.spawn(function()
+        local away = false
+        Bind(UIS.WindowFocusReleased, function() away = true end)
+        Bind(UIS.WindowFocused, function() away = false end)
+        local n = 0
+        Bind(RunService.RenderStepped, function() n += 1 end)
+        local function Fps(secs) -- nil when it can't be judged
+            local from, t0 = n, os.clock()
+            while Alive and os.clock() - t0 < secs do
+                task.wait(0.5)
+                if away or byHand or not S.Shaders then return nil end
+            end
+            return (n - from) / (os.clock() - t0)
+        end
+        while Alive and not Cx.loaded do task.wait(1) end
+        task.wait(10)
+        local tried = 0
+        while Alive and not byHand and tried < 2 do -- twice in vain: it's the game or an FPS limit
+            local before = Fps(4)
+            if before and before < 40 and Cx.lite < 2 and (S.SkyMove or Cx.lite == 0) then
+                before = Fps(6)
+                if before and before < 40 and (Cx.lite == 0 or before < 28) then
+                    local was = Cx.lite
+                    if was == 0 then
+                        SetToggle("LiteFx", true)
+                        Notify("low fps: light effects on")
+                    end
+                    SetLite(was + 1)
+                    task.wait(5) -- time to load
+                    local after = Fps(6)
+                    if after and after < before * 1.08 then -- it wasn't the effects
+                        SetLite(was)
+                        if was == 0 then SetToggle("LiteFx", false) end
+                        tried += 1
+                        task.wait(120)
+                    elseif after then
+                        Cx.SaveSettings()
+                    end
+                end
+            end
+            task.wait(3)
+        end
     end)
     ToggleRow(Pages.misc, "clear weather", "no rain, bright light, only for you", "NoWeather", function(on)
         Cx.SetClearWeather(on)
@@ -6747,6 +6941,8 @@ function G.Dancer()
     if not ok or not model then return nil end
     local view = New("ViewportFrame", {
         BackgroundTransparency = 1,
+        Visible = false,
+        Parent = EmotesFrame, -- it waits here, hidden: Roblox loads animations only for a body inside the game
         Size = UDim2.new(1, 0, 1, -26),
         Ambient = Color3.fromRGB(220, 190, 205),
         LightColor = Color3.new(1, 1, 1),
@@ -6784,7 +6980,8 @@ function G.Release()
                 track:Destroy()
             end)
         end
-        entry.View.Parent = nil
+        entry.View.Visible = false
+        entry.View.Parent = EmotesFrame -- its tile may be thrown away
     end
     if t then t.Thumb.Visible = true end
 end
@@ -6832,6 +7029,7 @@ Bind(RunService.Heartbeat, function()
     entry.Track.TimePosition = (now - entry.Start) % length
     if entry.View.Parent ~= t.Frame then
         entry.View.Parent = t.Frame
+        entry.View.Visible = true
         t.Thumb.Visible = false
     end
 end)
@@ -8370,7 +8568,7 @@ Cx.Part(function()
                 stop = os.clock() + 0.003
             end
         end
-        for _, o in ipairs(workspace:GetDescendants()) do
+        Cx.Walk(workspace, function(o)
             if o:IsA("BasePart") then
                 if o.Parent and o.Name ~= "CherryFx" and not hidden[o] and not TooBig(o, true) then
                     local home = o.Parent
@@ -8387,8 +8585,8 @@ Cx.Part(function()
             elseif o.ClassName == "Beam" and o.Enabled then
                 beams += 1
             end
-            Breathe()
-        end
+        end)
+        stop = os.clock() + 0.003
         table.clear(found)
         table.insert(found, (raining and "raining" or "dry") .. ", beams " .. beams)
         -- particles: only while it's surely raining, and only what pours down around you
@@ -8759,16 +8957,12 @@ Cx.Part(function()
             return
         end
         task.spawn(function()
-            local stop = os.clock() + 0.003
             for _, place in ipairs({ workspace, game:GetService("SoundService") }) do
-                for _, o in ipairs(place:GetDescendants()) do -- what's there already
+                Cx.Walk(place, function(o) -- what's there already
+                    if my ~= run then return false end
                     if EFFECT[o.ClassName] or o:IsA("BasePart") then pcall(Clear, o, false) end
-                    if os.clock() > stop then -- 3 ms of a frame at most
-                        task.wait()
-                        if my ~= run then return end
-                        stop = os.clock() + 0.003
-                    end
-                end
+                end)
+                if my ~= run then return end
             end
             local function Stopped() return my ~= run or not Alive end
             Mark("before")
@@ -8830,12 +9024,17 @@ Bind(RunService.Stepped, Cx.Timed(function()
     local phasing = riding ~= nil or tick() < phaseUntil
     if phasing or S.Shield then
         local body = Cx.Body(char)
-        local sitting = S.Shield and IsSitting(char, root, hum)
-        for _, d in ipairs(body.parts) do
-            if phasing and d.CanCollide then d.CanCollide = false end
-            if S.Shield and not sitting and d.Anchored and d ~= fc.anchored then d.Anchored = false end
+        if phasing then
+            for _, d in ipairs(body.parts) do
+                if d.CanCollide then d.CanCollide = false end
+            end
         end
-        if S.Shield then
+        if S.Shield and Cx.BodyChanged(body) then
+            if not IsSitting(char, root, hum) then
+                for _, d in ipairs(body.parts) do
+                    if d.Anchored and d ~= fc.anchored then d.Anchored = false end
+                end
+            end
             for _, d in ipairs(body.others) do
                 if MoverClasses[d.ClassName] then
                     if d.Parent and not d:GetAttribute("CherryOwn") then d:Destroy() end
@@ -8979,13 +9178,18 @@ Bind(RunService.Heartbeat, Cx.Timed(function(dt)
         end
 
         slowTimer += dt
-        if slowTimer > 0.2 then
+        if slowTimer > 0.05 then -- one of these four each time, so they never land on the same frame
             slowTimer = 0
-            BreakForeignJoints(true)
-            RestoreSizes()
-            if not mirror then RestoreLook() end
-            if not resetting then RepairJoints(char) end
-            if hum.Health < hum.MaxHealth and not resetting then hum.Health = hum.MaxHealth end
+            Cx.slowTurn = (Cx.slowTurn or 0) % 4 + 1
+            if Cx.slowTurn == 1 then
+                BreakForeignJoints(true)
+            elseif Cx.slowTurn == 2 then
+                RestoreSizes()
+            elseif Cx.slowTurn == 3 then
+                if not mirror then RestoreLook() end
+            elseif not resetting then
+                RepairJoints(char)
+            end
         end
     end
 end))
@@ -9021,7 +9225,7 @@ local function Cleanup()
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
     for _, c in ipairs(CharConnections) do pcall(function() c:Disconnect() end) end
     for _, bodies in ipairs({ Cx.bodies, Cx.foes }) do
-        for _, e in pairs(bodies) do pcall(function() e.conn:Disconnect() end) end
+        for _, e in pairs(bodies) do pcall(Cx.DropBody, e) end
         table.clear(bodies)
     end
     table.clear(Connections)
